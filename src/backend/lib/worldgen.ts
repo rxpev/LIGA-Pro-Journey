@@ -159,6 +159,13 @@ import {
   getEseaEuAmericasOpenRegion,
 } from './esea-eu-americas-open-coach-messages';
 import {
+  EseaEuAmericasIntermediateCoachOutcome,
+  getEseaEuAmericasIntermediateCoachMessage,
+  getEseaEuAmericasIntermediateCoachSubject,
+  getEseaEuAmericasIntermediateRegion,
+  getEseaEuAmericasIntermediateRegularSeasonOutcome,
+} from './esea-eu-americas-intermediate-coach-messages';
+import {
   getIemCologneQualifierCoachMessage,
   getIemCologneQualifierCoachSubject,
   IemCologneQualifierCoachOutcome,
@@ -7024,6 +7031,7 @@ export async function recordMatchResults(report?: (phase: string, elapsedMs: num
         sendEseaAsiaOpenCoachOutcome(competition, tournament, matches),
         sendEseaAsiaAdvancedCoachOutcome(competition, tournament, matches),
         sendEseaEuAmericasOpenCoachOutcome(competition, tournament, matches),
+        sendEseaEuAmericasIntermediateCoachOutcome(competition, tournament, matches),
         sendIemCologneQualifierCoachOutcome(competition, tournament, matches),
         sendIemKrakowQualifierCoachOutcome(competition, tournament, matches),
         sendIemCologneCoachOutcome(competition, matches),
@@ -9280,6 +9288,120 @@ async function sendEseaEuAmericasOpenCoachOutcome(
   return Promise.all(
     events.map((outcome) =>
       sendEseaEuAmericasOpenCoachMessageEvent({
+        competitionId: competition.id,
+        tierSlug: competition.tier.slug,
+        federationSlug: competition.federation.slug,
+        season: competition.season ?? 0,
+        outcome,
+      }),
+    ),
+  );
+}
+
+async function sendEseaEuAmericasIntermediateCoachMessageEvent(params: {
+  competitionId: number;
+  tierSlug: string;
+  federationSlug: string;
+  season: number;
+  outcome: EseaEuAmericasIntermediateCoachOutcome;
+}) {
+  const region = getEseaEuAmericasIntermediateRegion(params.federationSlug);
+  const relevantTier = [
+    Constants.TierSlug.LEAGUE_INTERMEDIATE,
+    Constants.TierSlug.LEAGUE_INTERMEDIATE_PLAYOFFS,
+  ].includes(params.tierSlug as Constants.TierSlug);
+  if (!region || !relevantTier) return null;
+  if (params.outcome === 'start' && params.tierSlug !== Constants.TierSlug.LEAGUE_INTERMEDIATE) {
+    return null;
+  }
+
+  const profile = await DatabaseClient.prisma.profile.findFirst({
+    select: {
+      date: true,
+      teamId: true,
+      player: { select: { starter: true } },
+      team: { select: { personas: true } },
+    },
+  });
+  if (!profile?.teamId || profile.player?.starter !== true || !profile.team) return null;
+  const participant = await DatabaseClient.prisma.competitionToTeam.findFirst({
+    where: { competitionId: params.competitionId, teamId: profile.teamId },
+    select: { id: true },
+  });
+  if (!participant) return null;
+
+  const content = getEseaEuAmericasIntermediateCoachMessage(params.outcome);
+  const subject = getEseaEuAmericasIntermediateCoachSubject({ region, season: params.season });
+  const existingConversation = await DatabaseClient.prisma.email.findUnique({
+    where: { subject },
+    select: { dialogues: { select: { content: true } } },
+  });
+  if (existingConversation?.dialogues.some((dialogue) => dialogue.content === content)) return null;
+
+  const coach =
+    profile.team.personas.find((persona) => persona.role === Constants.PersonaRole.MANAGER) ??
+    profile.team.personas.find((persona) => persona.role === Constants.PersonaRole.ASSISTANT) ??
+    profile.team.personas[0];
+  if (!coach) return null;
+  return sendEmail(subject, content, coach, profile.date);
+}
+
+async function sendEseaEuAmericasIntermediateCoachOutcome(
+  competition: Prisma.CompetitionGetPayload<{
+    include: { competitors: true; tier: true; federation: true };
+  }>,
+  tournament: Tournament,
+  completedMatches: Array<{
+    payload: string;
+    competitors: Array<{ teamId: number | null; result: number | null }>;
+  }>,
+) {
+  if (!getEseaEuAmericasIntermediateRegion(competition.federation.slug)) return null;
+  const regularSeason = competition.tier.slug === Constants.TierSlug.LEAGUE_INTERMEDIATE;
+  const playoffs = competition.tier.slug === Constants.TierSlug.LEAGUE_INTERMEDIATE_PLAYOFFS;
+  if (!regularSeason && !playoffs) return null;
+
+  const profile = await DatabaseClient.prisma.profile.findFirst({
+    select: { teamId: true, player: { select: { starter: true } } },
+  });
+  if (!profile?.teamId || profile.player?.starter !== true) return null;
+  const userCompetitor = competition.competitors.find(
+    (competitor) => competitor.teamId === profile.teamId,
+  );
+  if (!userCompetitor) return null;
+
+  if (regularSeason) {
+    if (!tournament.$base.isDone()) return null;
+    const userSeed = tournament.getSeedByCompetitorId(userCompetitor.id);
+    const standing = tournament.$base.results().find((entry) => entry.seed === userSeed);
+    return sendEseaEuAmericasIntermediateCoachMessageEvent({
+      competitionId: competition.id,
+      tierSlug: competition.tier.slug,
+      federationSlug: competition.federation.slug,
+      season: competition.season ?? 0,
+      outcome: getEseaEuAmericasIntermediateRegularSeasonOutcome({
+        groupPosition: standing?.gpos,
+        overallPosition: standing?.pos,
+      }),
+    });
+  }
+
+  const userMatches = completedMatches.flatMap((match) => {
+    const result = match.competitors.find((competitor) => competitor.teamId === profile.teamId);
+    return result ? [{ match, result }] : [];
+  });
+  if (!userMatches.length) return null;
+  const events: EseaEuAmericasIntermediateCoachOutcome[] = [];
+  for (const { match, result } of userMatches) {
+    const round = (JSON.parse(match.payload) as { r?: number }).r;
+    const won = result.result === Constants.MatchResult.WIN;
+    if (round === 1 && !won) events.push('quarterfinal_loss');
+    if (round === 2 && !won) events.push('semifinal_loss');
+    if (round === 3) events.push(won ? 'champion' : 'final_loss');
+  }
+  return Promise.all(
+    events.map((outcome) =>
+      sendEseaEuAmericasIntermediateCoachMessageEvent({
         competitionId: competition.id,
         tierSlug: competition.tier.slug,
         federationSlug: competition.federation.slug,
@@ -15676,6 +15798,13 @@ export async function onCompetitionStart(entry: Calendar) {
       outcome: 'start',
     }),
     sendEseaEuAmericasOpenCoachMessageEvent({
+      competitionId: competition.id,
+      tierSlug: competition.tier.slug,
+      federationSlug: competition.federation.slug,
+      season: competition.season ?? 0,
+      outcome: 'start',
+    }),
+    sendEseaEuAmericasIntermediateCoachMessageEvent({
       competitionId: competition.id,
       tierSlug: competition.tier.slug,
       federationSlug: competition.federation.slug,
