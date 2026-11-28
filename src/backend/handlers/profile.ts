@@ -30,13 +30,61 @@ If you’re interested, we could play a few matches sometime. I sent you a frien
 const FACEIT_OPENING_DELAY_MS = 5_000;
 const FACEIT_OPENING_WINDOW_RETRY_MS = 250;
 const FACEIT_OPENING_MAX_WINDOW_RETRIES = 120;
+const FACEIT_STARTER_AVATARS = [
+  'resources://regens/starters/AS_starter.png',
+  'resources://regens/starters/EU_starter.png',
+  'resources://regens/starters/MENA_starter.png',
+  'resources://regens/starters/SA_starter.png',
+] as const;
+const FACEIT_MENA_COUNTRY_CODES = new Set([
+  'AE',
+  'BH',
+  'DZ',
+  'EG',
+  'IL',
+  'IQ',
+  'IR',
+  'JO',
+  'KW',
+  'LB',
+  'LY',
+  'MA',
+  'OM',
+  'PS',
+  'QA',
+  'SA',
+  'SY',
+  'TN',
+  'YE',
+]);
+
+type FaceitStarterLocation = {
+  code: string;
+  continent: { code: string };
+};
+
+function getFaceitStarterAvatar(country: FaceitStarterLocation) {
+  const countryCode = country.code.toUpperCase();
+  const continentCode = country.continent.code.toUpperCase();
+
+  if (continentCode === 'SA') return 'resources://regens/starters/SA_starter.png';
+  if (FACEIT_MENA_COUNTRY_CODES.has(countryCode)) {
+    return 'resources://regens/starters/MENA_starter.png';
+  }
+  if (continentCode === 'AS') return 'resources://regens/starters/AS_starter.png';
+  if (['EU', 'NA', 'OC'].includes(continentCode)) {
+    return 'resources://regens/starters/EU_starter.png';
+  }
+
+  return FACEIT_STARTER_AVATARS[Math.floor(Math.random() * FACEIT_STARTER_AVATARS.length)];
+}
 
 /**
  * Adds the opening FACEIT conversation for a new player career.
  *
- * The sender is picked from the same federation as the user's country and is
- * kept close to the 1400-ELO starting bracket. This is called only by the
- * career-creation handler, so opening an existing save does not create it.
+ * The sender prefers the user's country, then their federation, and is kept
+ * close to the 1400-ELO starting bracket. This is called only by the career-
+ * creation handler, so opening an existing save does not create it.
  */
 async function createFaceitOpeningChat(
   countryId: number,
@@ -67,14 +115,27 @@ async function createFaceitOpeningChat(
 
   const regionalPlayers = await DatabaseClient.prisma.player.findMany({
     where: { ...regionalWhere, elo: { gte: 1300, lte: 1500 } },
-    select: { id: true, name: true, elo: true, avatar: true },
+    select: {
+      id: true,
+      name: true,
+      elo: true,
+      countryId: true,
+      country: { select: { code: true, continent: { select: { code: true } } } },
+    },
   });
 
-  let candidates = regionalPlayers;
+  const sameCountryPlayers = regionalPlayers.filter((player) => player.countryId === countryId);
+  let candidates = sameCountryPlayers.length ? sameCountryPlayers : regionalPlayers;
   if (!candidates.length) {
     const nearbyPlayers = await DatabaseClient.prisma.player.findMany({
       where: { ...regionalWhere, elo: { gt: 0 } },
-      select: { id: true, name: true, elo: true, avatar: true },
+      select: {
+        id: true,
+        name: true,
+        elo: true,
+        countryId: true,
+        country: { select: { code: true, continent: { select: { code: true } } } },
+      },
     });
     candidates = nearbyPlayers
       .sort((a, b) => Math.abs(a.elo - 1400) - Math.abs(b.elo - 1400))
@@ -91,14 +152,21 @@ async function createFaceitOpeningChat(
         retiredAt: null,
         elo: { gte: 1300, lte: 1500 },
       },
-      select: { id: true, name: true, elo: true, avatar: true },
+      select: {
+        id: true,
+        name: true,
+        elo: true,
+        countryId: true,
+        country: { select: { code: true, continent: { select: { code: true } } } },
+      },
     });
   }
 
   if (!candidates.length) return;
 
   const player = candidates[Math.floor(Math.random() * candidates.length)];
-  const senderRole = `FACEIT Player [player:${player.id}]${player.avatar ? ` [avatar:${encodeURIComponent(player.avatar)}]` : ''}`;
+  const avatar = getFaceitStarterAvatar(player.country);
+  const senderRole = `FACEIT Player [player:${player.id}] [avatar:${encodeURIComponent(avatar)}]`;
   const sender = await DatabaseClient.prisma.persona.upsert({
     where: { name: player.name },
     update: { role: senderRole },

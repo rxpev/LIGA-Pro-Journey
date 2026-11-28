@@ -1041,7 +1041,16 @@ export default function Inbox() {
                       aria-hidden="true"
                     />
                     <img
-                      src={contactPlayer.avatar || emptyAvatar}
+                      src={
+                        contactPlayer.avatar ||
+                        (isFaceitOpeningChat
+                          ? getSenderAvatar(
+                              active.from.name,
+                              active.from.role,
+                              active.from.team?.blazon,
+                            )
+                          : emptyAvatar)
+                      }
                       className="inbox-coach-portrait-person"
                       alt={contactPlayer.name}
                       onError={useEmptyAvatar}
