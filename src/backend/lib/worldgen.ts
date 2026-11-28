@@ -210,6 +210,16 @@ import {
   getEslChallengerRegion,
 } from './esl-challenger-coach-messages';
 import {
+  EPL_RETENTION_SLOTS,
+  EslProLeagueCoachOutcome,
+  getEslProLeagueCoachMessage,
+  getEslProLeagueCoachSubject,
+  getEslProLeagueGroupOutcome,
+  getEslProLeagueOpeningRankFromConversation,
+  getEslProLeagueRegion,
+  getEslProLeagueRegionalRetentionRank,
+} from './esl-pro-league-coach-messages';
+import {
   CctGlobalFinalsCoachOutcome,
   getCctGlobalFinalsCoachMessage,
   getCctGlobalFinalsCoachSubject,
@@ -7053,6 +7063,7 @@ export async function recordMatchResults(report?: (phase: string, elapsedMs: num
         sendIemCologneCoachOutcome(competition, matches),
         sendBlastFinalsCoachOutcome(competition, matches),
         sendEslChallengerCoachOutcome(competition, tournament, matches),
+        sendEslProLeagueCoachOutcome(competition, tournament, matches),
         sendCctGlobalFinalsCoachOutcome(competition, matches),
         sendIemKrakowCoachOutcome(competition, matches),
         sendCctSeriesCoachOutcome(competition, tournament, matches),
@@ -8403,6 +8414,270 @@ async function sendEslChallengerCoachOutcome(
         season: competition.season ?? 0,
         location: competition.location,
         outcome,
+      }),
+    ),
+  );
+}
+
+async function sendEslProLeagueCoachMessageEvent(params: {
+  competitionId: number;
+  tierSlug: string;
+  season: number;
+  outcome: EslProLeagueCoachOutcome;
+  regionalPosition?: number | null;
+}) {
+  const relevantTier = [
+    Constants.TierSlug.LEAGUE_PRO,
+    Constants.TierSlug.LEAGUE_PRO_PLAYOFFS,
+  ].includes(params.tierSlug as Constants.TierSlug);
+  if (!relevantTier || (params.outcome === 'start' && params.tierSlug !== Constants.TierSlug.LEAGUE_PRO)) {
+    return null;
+  }
+
+  const profile = await DatabaseClient.prisma.profile.findFirst({
+    select: {
+      date: true,
+      teamId: true,
+      player: {
+        select: {
+          starter: true,
+          country: { select: { continent: { select: { federation: { select: { slug: true } } } } } },
+        },
+      },
+      team: {
+        select: {
+          personas: true,
+          competitionFederation: { select: { slug: true } },
+        },
+      },
+    },
+  });
+  if (!profile?.teamId || profile.player?.starter !== true || !profile.team) return null;
+  const participant = await DatabaseClient.prisma.competitionToTeam.findFirst({
+    where: { competitionId: params.competitionId, teamId: profile.teamId },
+    select: { id: true },
+  });
+  if (!participant) return null;
+
+  const region = getEslProLeagueRegion(
+    profile.team.competitionFederation?.slug ??
+      profile.player.country?.continent?.federation?.slug,
+  );
+  if (!region) return null;
+
+  const subject = getEslProLeagueCoachSubject(params.season);
+  const existingConversation = await DatabaseClient.prisma.email.findUnique({
+    where: { subject },
+    select: { dialogues: { select: { content: true } } },
+  });
+  let openingWorldRank =
+    params.outcome === 'start'
+      ? await DatabaseClient.prisma.team.getWorldRanking(profile.teamId)
+      : getEslProLeagueOpeningRankFromConversation({
+          dialogueContents:
+            existingConversation?.dialogues.map((dialogue) => dialogue.content) ?? [],
+          region,
+        });
+  if (!openingWorldRank) {
+    const groupStage = await DatabaseClient.prisma.competition.findFirst({
+      where: { season: params.season, tier: { slug: Constants.TierSlug.LEAGUE_PRO } },
+      select: { id: true },
+    });
+    if (groupStage) {
+      const openingRanks = await DatabaseClient.prisma.team.getCompetitionWorldRankings(groupStage.id);
+      openingWorldRank = openingRanks[profile.teamId] ?? null;
+    }
+  }
+  const content = getEslProLeagueCoachMessage({
+    openingWorldRank,
+    region,
+    outcome: params.outcome,
+    regionalPosition:
+      params.regionalPosition == null
+        ? null
+        : Util.toOrdinalSuffix(params.regionalPosition),
+  });
+  if (!content) return null;
+  if (existingConversation?.dialogues.some((dialogue) => dialogue.content === content)) return null;
+
+  const coach =
+    profile.team.personas.find((persona) => persona.role === Constants.PersonaRole.MANAGER) ??
+    profile.team.personas.find((persona) => persona.role === Constants.PersonaRole.ASSISTANT) ??
+    profile.team.personas[0];
+  if (!coach) return null;
+  return sendEmail(subject, content, coach, profile.date);
+}
+
+async function getEslProLeagueUserRegionalRetentionRank(params: {
+  competition: Prisma.CompetitionGetPayload<{ include: { competitors: true } }>;
+  tournament: Tournament;
+  userTeamId: number;
+}) {
+  const teamIds = params.competition.competitors.map((competitor) => competitor.teamId);
+  const teams = await DatabaseClient.prisma.team.findMany({
+    where: { id: { in: teamIds } },
+    select: {
+      id: true,
+      competitionFederation: { select: { slug: true } },
+      country: { select: { continent: { select: { federation: { select: { slug: true } } } } } },
+    },
+  });
+  const teamsById = new Map(teams.map((team) => [team.id, team]));
+  const standingsBySeed = new Map(
+    params.tournament.$base.results().map((standing) => [standing.seed, standing]),
+  );
+  const entries = params.competition.competitors.flatMap((competitor) => {
+    const team = teamsById.get(competitor.teamId);
+    const standing = standingsBySeed.get(params.tournament.getSeedByCompetitorId(competitor.id));
+    const region = getEslProLeagueRegion(
+      team?.competitionFederation?.slug ?? team?.country?.continent?.federation?.slug,
+    );
+    if (!team || !standing || !region) return [];
+    return [{
+      teamId: team.id,
+      groupPosition: standing.gpos ?? standing.pos,
+      overallPosition: standing.pos,
+      region,
+    }];
+  });
+  const target = entries.find((entry) => entry.teamId === params.userTeamId);
+  if (!target) return null;
+  return getEslProLeagueRegionalRetentionRank({ entries, region: target.region, target });
+}
+
+async function getEslProLeagueUserPlayoffRegionalFinish(params: {
+  competition: Prisma.CompetitionGetPayload<{ include: { competitors: true } }>;
+  tournament: Tournament;
+  userTeamId: number;
+}) {
+  const teamIds = params.competition.competitors.map((competitor) => competitor.teamId);
+  const teams = await DatabaseClient.prisma.team.findMany({
+    where: { id: { in: teamIds } },
+    select: {
+      id: true,
+      competitionFederation: { select: { slug: true } },
+      country: { select: { continent: { select: { federation: { select: { slug: true } } } } } },
+    },
+  });
+  const teamsById = new Map(teams.map((team) => [team.id, team]));
+  const standingsBySeed = new Map(
+    params.tournament.$base.results().map((standing) => [standing.seed, standing]),
+  );
+  const entries = params.competition.competitors.flatMap((competitor) => {
+    const team = teamsById.get(competitor.teamId);
+    const standing = standingsBySeed.get(params.tournament.getSeedByCompetitorId(competitor.id));
+    const region = getEslProLeagueRegion(
+      team?.competitionFederation?.slug ?? team?.country?.continent?.federation?.slug,
+    );
+    if (!team || !standing || !region) return [];
+    return [{ teamId: team.id, position: standing.gpos ?? standing.pos, region }];
+  });
+  const target = entries.find((entry) => entry.teamId === params.userTeamId);
+  if (!target) return null;
+  const regionalEntries = entries
+    .filter((entry) => entry.region === target.region)
+    .sort((a, b) => a.position - b.position);
+  const index = regionalEntries.indexOf(target);
+  return index < 0 ? null : index + 1;
+}
+
+async function sendEslProLeagueCoachOutcome(
+  competition: Prisma.CompetitionGetPayload<{
+    include: { competitors: true; tier: true; federation: true };
+  }>,
+  tournament: Tournament,
+  completedMatches: Array<{
+    payload: string;
+    competitors: Array<{ teamId: number | null; result: number | null }>;
+  }>,
+) {
+  const groupStage = competition.tier.slug === Constants.TierSlug.LEAGUE_PRO;
+  const playoffs = competition.tier.slug === Constants.TierSlug.LEAGUE_PRO_PLAYOFFS;
+  if (!groupStage && !playoffs) return null;
+
+  const profile = await DatabaseClient.prisma.profile.findFirst({
+    select: {
+      teamId: true,
+      player: { select: { starter: true } },
+      team: {
+        select: {
+          competitionFederation: { select: { slug: true } },
+          country: { select: { continent: { select: { federation: { select: { slug: true } } } } } },
+        },
+      },
+    },
+  });
+  if (!profile?.teamId || profile.player?.starter !== true || !profile.team) return null;
+  const userCompetitor = competition.competitors.find(
+    (competitor) => competitor.teamId === profile.teamId,
+  );
+  if (!userCompetitor) return null;
+
+  if (groupStage) {
+    if (!tournament.$base.isDone()) return null;
+    const region = getEslProLeagueRegion(
+      profile.team.competitionFederation?.slug ??
+        profile.team.country?.continent?.federation?.slug,
+    );
+    if (!region) return null;
+    const userSeed = tournament.getSeedByCompetitorId(userCompetitor.id);
+    const standing = tournament.$base.results().find((entry) => entry.seed === userSeed);
+    const regionalRetentionRank = await getEslProLeagueUserRegionalRetentionRank({
+      competition,
+      tournament,
+      userTeamId: profile.teamId,
+    });
+    return sendEslProLeagueCoachMessageEvent({
+      competitionId: competition.id,
+      tierSlug: competition.tier.slug,
+      season: competition.season ?? 0,
+      outcome: getEslProLeagueGroupOutcome({
+        groupPosition: standing?.gpos,
+        regionalRetentionRank,
+        region,
+      }),
+    });
+  }
+
+  const userMatches = completedMatches.flatMap((match) => {
+    const result = match.competitors.find((competitor) => competitor.teamId === profile.teamId);
+    return result ? [{ match, result }] : [];
+  });
+  const events: Array<{ outcome: EslProLeagueCoachOutcome; regionalPosition?: number }> = [];
+  for (const { match, result } of userMatches) {
+    const round = (JSON.parse(match.payload) as { r?: number }).r;
+    const won = result.result === Constants.MatchResult.WIN;
+    if (round === 1 && !won) events.push({ outcome: 'round_of_16_loss' });
+    if (round === 2 && !won) events.push({ outcome: 'quarterfinal_loss' });
+    if (round === 3 && !won) events.push({ outcome: 'semifinal_loss' });
+    if (round === 4) events.push({ outcome: won ? 'champion' : 'final_loss' });
+  }
+  if (tournament.$base.isDone()) {
+    const region = getEslProLeagueRegion(
+      profile.team.competitionFederation?.slug ??
+        profile.team.country?.continent?.federation?.slug,
+    );
+    const regionalPosition = await getEslProLeagueUserPlayoffRegionalFinish({
+      competition,
+      tournament,
+      userTeamId: profile.teamId,
+    });
+    if (
+      region &&
+      regionalPosition != null &&
+      regionalPosition > EPL_RETENTION_SLOTS[region]
+    ) {
+      events.push({ outcome: 'playoff_relegated', regionalPosition });
+    }
+  }
+  return Promise.all(
+    events.map((event) =>
+      sendEslProLeagueCoachMessageEvent({
+        competitionId: competition.id,
+        tierSlug: competition.tier.slug,
+        season: competition.season ?? 0,
+        outcome: event.outcome,
+        regionalPosition: event.regionalPosition,
       }),
     ),
   );
@@ -16132,6 +16407,12 @@ export async function onCompetitionStart(entry: Calendar) {
       tierSlug: competition.tier.slug,
       season: competition.season ?? 0,
       location: competition.location,
+      outcome: 'start',
+    }),
+    sendEslProLeagueCoachMessageEvent({
+      competitionId: competition.id,
+      tierSlug: competition.tier.slug,
+      season: competition.season ?? 0,
       outcome: 'start',
     }),
     sendCctGlobalFinalsCoachMessageEvent({
