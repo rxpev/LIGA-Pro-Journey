@@ -300,11 +300,17 @@ function getDashboardNewsDisplay(item: DashboardNewsItem) {
   return {
     flagCode: typeof payload.flagCode === 'string' ? payload.flagCode.toLowerCase() : null,
     image:
+      (typeof payload.dashboardThumbnail === 'string'
+        ? payload.dashboardThumbnail
+        : item.eventKey.startsWith('auto-news:blast-finals-daily:')
+          ? 'resources://competitions/thumbnail/blast-finals.png'
+          : null) ||
       item.image ||
       (typeof payload.promotedMap === 'string'
         ? `resources://maps/${payload.promotedMap}.png`
         : null),
     golden:
+      payload.goldenArticle === true ||
       payload.goldenTransfer === true ||
       (Array.isArray(payload.mapUsage) && payload.mapUsage.length > 0) ||
       (Array.isArray(payload.ranking) && payload.ranking.length > 0),

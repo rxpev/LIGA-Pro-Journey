@@ -112,9 +112,11 @@ type NewsPayload = Record<string, unknown> & {
   competitionLogo?: string | null;
   flagCode?: string | null;
   goldenTransfer?: boolean;
+  goldenArticle?: boolean;
   hideArticleImage?: boolean;
   mapUsage?: MapUsageDatum[];
   matchId?: number | null;
+  matchIds?: number[];
   qualifiedTeams?: RelatedTeam[] & Array<{ flagCode?: string | null }>;
   ranking?: TopPlayerRankingEntry[];
   rmrTeamLists?: boolean;
@@ -351,6 +353,11 @@ function getCompetitionIdFromHref(href?: string | null) {
     return Number.isFinite(competitionId) ? competitionId : null;
   }
 
+  const pathId = href.match(/^\/competitions\/(\d+)$/)?.[1];
+  if (pathId) {
+    return Number(pathId);
+  }
+
   const [, query = ''] = href.split('?');
   const competitionId = Number(new URLSearchParams(query).get('competitionId'));
   return Number.isFinite(competitionId) ? competitionId : null;
@@ -361,7 +368,11 @@ function isCompetitionHref(href?: string | null) {
     return false;
   }
 
-  return href.startsWith('liga-competition:') || href.split('?')[0] === '/competitions';
+  return (
+    href.startsWith('liga-competition:') ||
+    href.split('?')[0] === '/competitions' ||
+    /^\/competitions\/\d+$/.test(href)
+  );
 }
 
 function normalizeStrongMarkdownLinks(value: string) {
@@ -825,6 +836,7 @@ function hasGoldenNewsHue(item?: NewsItem | null) {
   const payload = parsePayload(item);
 
   return (
+    payload.goldenArticle === true ||
     payload.goldenTransfer === true ||
     (Array.isArray(payload.mapUsage) && payload.mapUsage.length > 0) ||
     (Array.isArray(payload.ranking) && payload.ranking.length > 0)
@@ -1240,15 +1252,22 @@ function NewsBody(props: { body: string; headline: string; item?: NewsItem }) {
   }, []);
   const markdownComponents: Components = {
     a: ({ href, children }) => {
+      const playerPathId = href?.match(/^\/players\/(\d+)$/)?.[1];
+      const teamPathId = href?.match(/^\/teams\/(\d+)$/)?.[1];
       const isPlayerHref =
-        href?.startsWith('/players?playerId=') || href?.startsWith('liga-player:');
-      const isTeamHref = href?.startsWith('/teams?teamId=') || href?.startsWith('liga-team:');
+        href?.startsWith('/players?playerId=') ||
+        href?.startsWith('liga-player:') ||
+        Boolean(playerPathId);
+      const isTeamHref =
+        href?.startsWith('/teams?teamId=') || href?.startsWith('liga-team:') || Boolean(teamPathId);
       const isCompetitionLink = isCompetitionHref(href);
 
       if (isPlayerHref) {
         const playerId = href.startsWith('liga-player:')
           ? Number(href.replace('liga-player:', ''))
-          : Number(new URLSearchParams(href.split('?')[1]).get('playerId'));
+          : playerPathId
+            ? Number(playerPathId)
+            : Number(new URLSearchParams(href.split('?')[1]).get('playerId'));
 
         return (
           <PlayerHoverCard playerId={playerId}>
@@ -1271,8 +1290,10 @@ function NewsBody(props: { body: string; headline: string; item?: NewsItem }) {
       if (isTeamHref) {
         const teamId = href.startsWith('liga-team:')
           ? Number(href.replace('liga-team:', ''))
-          : Number(new URLSearchParams(href.split('?')[1]).get('teamId'));
-        const to = href.startsWith('liga-team:') ? `/teams?teamId=${teamId}` : href;
+          : teamPathId
+            ? Number(teamPathId)
+            : Number(new URLSearchParams(href.split('?')[1]).get('teamId'));
+        const to = href.startsWith('liga-team:') || teamPathId ? `/teams?teamId=${teamId}` : href;
 
         return (
           <TeamHoverCard teamId={teamId}>
@@ -1287,7 +1308,9 @@ function NewsBody(props: { body: string; headline: string; item?: NewsItem }) {
         const competitionId = getCompetitionIdFromHref(href) ?? payloadCompetitionId;
         const to = href?.startsWith('liga-competition:')
           ? `/competitions?competitionId=${competitionId}`
-          : href || '/competitions';
+          : /^\/competitions\/\d+$/.test(href || '')
+            ? `/competitions?competitionId=${competitionId}`
+            : href || '/competitions';
 
         if (!competitionId) {
           return (
@@ -1436,6 +1459,18 @@ function NewsBody(props: { body: string; headline: string; item?: NewsItem }) {
             return <MatchPanel key={`${index}__match_panel`} item={props.item} embedded />;
           }
 
+          const matchPanel = block.trim().match(/^::match-panel\{matchId=(\d+)\}$/);
+          if (matchPanel) {
+            return (
+              <MatchPanel
+                key={`${index}__match_panel_${matchPanel[1]}`}
+                item={props.item}
+                matchId={Number(matchPanel[1])}
+                embedded
+              />
+            );
+          }
+
           const allFlagLines = blockLines.every((line) =>
             /^- :flag_([a-z0-9_]+):\s+(.+)$/i.test(line),
           );
@@ -1450,6 +1485,31 @@ function NewsBody(props: { body: string; headline: string; item?: NewsItem }) {
                 )}
               >
                 {blockLines.map((line) => {
+                  const fixtureLine = line.match(
+                    /^- :flag_([a-z0-9_]+):\s+(.+?)\s+vs\.\s+:flag_([a-z0-9_]+):\s+(.+)$/i,
+                  );
+                  if (fixtureLine) {
+                    return (
+                      <li key={line} className="flex items-center gap-2 leading-5">
+                        <Flag code={fixtureLine[1]} className="opacity-100" />
+                        <ReactMarkdown
+                          components={inlineMarkdownComponents}
+                          transformLinkUri={preserveMarkdownUri}
+                        >
+                          {normalizeBodyMarkdown(fixtureLine[2])}
+                        </ReactMarkdown>
+                        <span className="text-base-content/60">vs.</span>
+                        <Flag code={fixtureLine[3]} className="opacity-100" />
+                        <ReactMarkdown
+                          components={inlineMarkdownComponents}
+                          transformLinkUri={preserveMarkdownUri}
+                        >
+                          {normalizeBodyMarkdown(fixtureLine[4])}
+                        </ReactMarkdown>
+                      </li>
+                    );
+                  }
+
                   const flagLine = line.match(/^- :flag_([a-z0-9_]+):\s+(.+)$/i);
 
                   if (!flagLine) {
@@ -1535,14 +1595,19 @@ function NewsBody(props: { body: string; headline: string; item?: NewsItem }) {
   );
 }
 
-function MatchPanel(props: { embedded?: boolean; item: NewsItem }) {
+function MatchPanel(props: { embedded?: boolean; item: NewsItem; matchId?: number }) {
   const payload = parsePayload(props.item);
-  const matchId = typeof payload.matchId === 'number' ? payload.matchId : null;
+  const payloadMatchId = typeof payload.matchId === 'number' ? payload.matchId : null;
+  const matchIds = Array.isArray(payload.matchIds)
+    ? payload.matchIds.filter((id): id is number => typeof id === 'number')
+    : [];
+  const matchId = props.matchId ?? payloadMatchId;
   const showMatchPanel = payload.showMatchPanel === true;
   if (
     (!props.embedded && props.item.body.includes('::match-panel')) ||
     !showMatchPanel ||
-    !matchId
+    !matchId ||
+    (props.matchId != null && !matchIds.includes(props.matchId))
   ) {
     return null;
   }
@@ -1805,9 +1870,18 @@ export default function () {
   );
   const selectedCompetitionId =
     typeof selectedPayload.competitionId === 'number' ? selectedPayload.competitionId : null;
+  const selectedIsBlastFinalsDaily = Boolean(
+    selected?.eventKey.startsWith('auto-news:blast-finals-daily:'),
+  );
   const selectedMvpLogo =
     selectedMvpGraphic?.tournamentLogo ||
-    (typeof selectedPayload.competitionLogo === 'string' ? selectedPayload.competitionLogo : null);
+    (typeof selectedPayload.competitionLogo === 'string'
+      ? selectedPayload.competitionLogo
+      : selectedIsBlastFinalsDaily
+        ? selected?.image
+        : null);
+  const selectedHidesArticleImage =
+    selectedPayload.hideArticleImage === true || selectedIsBlastFinalsDaily;
   const selectedHasTopPlayerRanking =
     Array.isArray(selectedPayload.ranking) && selectedPayload.ranking.length > 0;
   const selectedHasCenteredArticleContent = selectedPayload.centeredArticleContent === true;
@@ -2040,12 +2114,12 @@ export default function () {
                 <div
                   className={cx(
                     'grid gap-6 px-7 py-6',
-                    selectedPayload.hideArticleImage === true || selectedHasTopPlayerRanking
+                    selectedHidesArticleImage || selectedHasTopPlayerRanking
                       ? 'grid-cols-1'
                       : 'grid-cols-[9rem_1fr]',
                   )}
                 >
-                  {selectedPayload.hideArticleImage !== true && !selectedHasTopPlayerRanking && (
+                  {!selectedHidesArticleImage && !selectedHasTopPlayerRanking && (
                     <aside className="pt-1">
                       {selectedMvpGraphic ? (
                         <MvpArticleImage graphic={selectedMvpGraphic} image={selected.image} />
