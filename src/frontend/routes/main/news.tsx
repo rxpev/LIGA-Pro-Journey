@@ -11,7 +11,7 @@ import { Constants, Eagers, Util } from '@liga/shared';
 import { cx } from '@liga/frontend/lib';
 import { useFormatAppDate } from '@liga/frontend/hooks/use-FormatAppDate';
 import { Pagination } from '@liga/frontend/components';
-import { FaBolt, FaClock, FaNewspaper } from 'react-icons/fa';
+import { FaBolt, FaClock, FaNewspaper, FaStar } from 'react-icons/fa';
 import Postgame from '../modal/postgame';
 
 type NewsItem = Awaited<ReturnType<typeof api.news.all>>[number];
@@ -174,9 +174,10 @@ type CompetitionHoverCacheEntry = {
   loaded: boolean;
 };
 
-const FILTERS: Array<{ label: string; value: NewsTopic }> = [
-  { label: 'Top Stories', value: 'ALL' },
+const FILTERS: Array<{ icon?: React.ReactNode; label: string; value: NewsTopic }> = [
+  { icon: <FaStar aria-hidden="true" />, label: 'Top Stories', value: 'ALL' },
   { label: 'Transfers', value: 'TRANSFERS' },
+  { label: 'Competitions', value: 'COMPETITIONS' },
   { label: 'Shorts', value: 'SHORTS' },
 ];
 const NEWS_ITEMS_PER_PAGE = 7;
@@ -1835,13 +1836,19 @@ export default function () {
               {FILTERS.map((item) => (
                 <button
                   key={item.value}
-                  className={cx('min-w-0 flex-1', filter === item.value && 'is-active')}
+                  aria-label={item.label}
+                  title={item.label}
+                  className={cx(
+                    'min-w-0',
+                    item.icon ? 'w-16 shrink-0' : 'flex-1',
+                    filter === item.value && 'is-active',
+                  )}
                   onClick={() => {
                     setFilter(item.value);
                     setSelectedId(null);
                   }}
                 >
-                  {item.label}
+                  {item.icon || item.label}
                 </button>
               ))}
             </nav>
