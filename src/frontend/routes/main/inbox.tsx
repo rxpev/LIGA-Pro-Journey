@@ -247,18 +247,23 @@ export default function Inbox() {
           (a, b) => new Date(a.sentAt).getTime() - new Date(b.sentAt).getTime(),
         );
         const latestEmail = sortedEmails[sortedEmails.length - 1];
+        const dialogues = sortedEmails
+          .flatMap((email) => email.dialogues)
+          .sort((a, b) => new Date(a.sentAt).getTime() - new Date(b.sentAt).getTime());
+        const latestActivityAt = dialogues.at(-1)?.sentAt ?? latestEmail.sentAt;
         return {
           ...latestEmail,
-          dialogues: sortedEmails
-            .flatMap((email) => email.dialogues)
-            .sort((a, b) => new Date(a.sentAt).getTime() - new Date(b.sentAt).getTime()),
+          dialogues,
+          latestActivityAt,
           emails: sortedEmails,
           emailIds: sortedEmails.map((email) => email.id),
           read: sortedEmails.every((email) => email.read),
           archived: sortedEmails.every((email) => archivedIds.includes(email.id)),
         };
       })
-      .sort((a, b) => new Date(b.sentAt).getTime() - new Date(a.sentAt).getTime());
+      .sort(
+        (a, b) => new Date(b.latestActivityAt).getTime() - new Date(a.latestActivityAt).getTime(),
+      );
   }, [state.emails, archivedIds]);
   const hasRosterStabilityRequest = state.emails.some((email) =>
     email.subject.startsWith('Roster stability clause request - '),

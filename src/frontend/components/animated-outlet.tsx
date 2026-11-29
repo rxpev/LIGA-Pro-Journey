@@ -23,6 +23,8 @@ const MAIN_TAB_PATHS = [
   '/inbox',
 ];
 
+const INBOX_TAB = MAIN_TAB_PATHS.indexOf('/inbox');
+
 type Page = {
   content: React.ReactNode;
   locationContext: React.ContextType<typeof LocationContext>;
@@ -125,7 +127,10 @@ export default function AnimatedOutlet() {
             }
           }}
         >
-          <LocationContext.Provider value={page.locationContext}>
+          <LocationContext.Provider
+            key={page.tab === INBOX_TAB ? page.routeKey : undefined}
+            value={page.locationContext}
+          >
             {page.content}
           </LocationContext.Provider>
         </div>
