@@ -50,6 +50,13 @@ type TopPlayerRankingEntry = {
   rating?: number | null;
   teamName?: string | null;
 };
+type RetirementCareerHistoryRow = {
+  endedAt?: string | null;
+  maps?: number | null;
+  rating?: number | null;
+  startedAt?: string | null;
+  team?: RelatedTeam | null;
+};
 
 const mapIconImagesContext = (require as any).context(
   '../../assets/faceit',
@@ -111,6 +118,7 @@ type NewsPayload = Record<string, unknown> & {
   ranking?: TopPlayerRankingEntry[];
   relatedPlayers?: RelatedPlayer[];
   relatedTeams?: RelatedTeam[];
+  retirementCareerHistory?: RetirementCareerHistoryRow[];
   showMatchPanel?: boolean;
   mvpGraphic?: MvpGraphic | null;
   welcomeGraphic?: WelcomeGraphic | null;
@@ -172,12 +180,20 @@ const FILTERS: Array<{ label: string; value: NewsTopic }> = [
   { label: 'Shorts', value: 'SHORTS' },
 ];
 const NEWS_ITEMS_PER_PAGE = 7;
+const LOW_RATING = 0.95;
+const HIGH_RATING = 1.05;
 const playerHoverCache = new Map<number, PlayerHoverCacheEntry>();
 const playerHoverRequests = new Map<number, Promise<PlayerHoverCacheEntry>>();
 const teamHoverCache = new Map<number, TeamHoverCacheEntry>();
 const teamHoverRequests = new Map<number, Promise<TeamHoverCacheEntry>>();
 const competitionHoverCache = new Map<number, CompetitionHoverCacheEntry>();
 const competitionHoverRequests = new Map<number, Promise<CompetitionHoverCacheEntry>>();
+
+function getRatingColorClass(rating: number) {
+  if (rating <= LOW_RATING) return 'text-error';
+  if (rating >= HIGH_RATING) return 'text-success';
+  return 'text-inherit';
+}
 
 function toDate(value: Date | string) {
   return value instanceof Date ? value : new Date(value);
@@ -978,6 +994,76 @@ function ArticlePlayerImageFrame(props: { src?: string | null }) {
   );
 }
 
+function RetirementCareerHistory(props: { item: NewsItem }) {
+  const payload = parsePayload(props.item);
+  const rows = Array.isArray(payload.retirementCareerHistory)
+    ? payload.retirementCareerHistory.filter(
+        (row): row is RetirementCareerHistoryRow => isRecord(row) && isRecord(row.team),
+      )
+    : [];
+
+  if (!rows.length) return null;
+
+  return (
+    <section className="border-base-content/10 bg-base-200/35 mt-7 overflow-hidden border">
+      <header className="border-base-content/10 border-b px-4 py-3">
+        <h2 className="text-sm font-black">Career history</h2>
+      </header>
+      <div className="overflow-x-auto">
+        <table className="table-sm table w-full">
+          <thead>
+            <tr className="border-base-content/10">
+              <th>Team</th>
+              <th>Period</th>
+              <th className="text-right">Maps</th>
+              <th className="text-right">Rating</th>
+            </tr>
+          </thead>
+          <tbody>
+            {rows.map((row, index) => {
+              const team = row.team as RelatedTeam;
+              const startedYear = row.startedAt ? new Date(row.startedAt).getFullYear() : null;
+              const endedYear = row.endedAt ? new Date(row.endedAt).getFullYear() : null;
+              const period =
+                startedYear && endedYear
+                  ? startedYear === endedYear
+                    ? String(startedYear)
+                    : `${startedYear}–${endedYear}`
+                  : '—';
+
+              return (
+                <tr key={`${team.id}_${row.startedAt || index}`} className="border-base-content/10">
+                  <td>
+                    <Link
+                      to={`/teams?teamId=${team.id}`}
+                      className="link-hover flex items-center gap-2 font-semibold"
+                    >
+                      {team.blazon && (
+                        <img src={team.blazon} alt="" className="size-5 object-contain" />
+                      )}
+                      <span>{team.name || `Team #${team.id}`}</span>
+                    </Link>
+                  </td>
+                  <td>{period}</td>
+                  <td className="text-right tabular-nums">{row.maps ?? '—'}</td>
+                  <td
+                    className={cx(
+                      'text-right font-semibold tabular-nums',
+                      typeof row.rating === 'number' && getRatingColorClass(row.rating),
+                    )}
+                  >
+                    {typeof row.rating === 'number' ? row.rating.toFixed(2) : '—'}
+                  </td>
+                </tr>
+              );
+            })}
+          </tbody>
+        </table>
+      </div>
+    </section>
+  );
+}
+
 function MvpArticleImage(props: { graphic: MvpGraphic; image?: string | null }) {
   return (
     <figure className="bg-base-100 border-base-content/10 relative aspect-square w-full overflow-hidden border">
@@ -1233,6 +1319,11 @@ function NewsBody(props: { body: string; headline: string; item?: NewsItem }) {
     },
     h1: () => null,
     strong: ({ children }) => <strong className="text-base-content font-black">{children}</strong>,
+    blockquote: ({ children }) => (
+      <blockquote className="border-primary/60 bg-base-200/50 my-2 border-l-4 px-4 py-3 text-base italic">
+        {children}
+      </blockquote>
+    ),
     ul: ({ children }) => <ul className="list-disc space-y-1 pl-5">{children}</ul>,
     li: ({ children }) => <li>{children}</li>,
   };
@@ -1877,6 +1968,7 @@ export default function () {
                         item={selected}
                       />
                     )}
+                    <RetirementCareerHistory item={selected} />
                     <MatchPanel item={selected} />
                   </div>
                 </div>
@@ -1908,6 +2000,7 @@ export default function () {
                   <section className="min-w-0">
                     <div className="mx-auto max-w-3xl">
                       <NewsBody body={selected.body} headline={selected.headline} item={selected} />
+                      <RetirementCareerHistory item={selected} />
                     </div>
                     <MatchPanel item={selected} />
                   </section>

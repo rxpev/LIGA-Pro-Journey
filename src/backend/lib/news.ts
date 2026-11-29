@@ -6144,17 +6144,6 @@ type RetirementStint = {
   } | null;
 };
 
-async function getRetirementTitles(stints: RetirementStint[], publishedAt: Date) {
-  const teamIds = [...new Set(stints.map((stint) => stint.teamId).filter(Boolean))] as number[];
-  const titleGroups = await Promise.all(
-    teamIds.map((teamId) =>
-      getRecentTeamTitles(teamId, publishedAt, { careerStints: stints }, null),
-    ),
-  );
-
-  return [...new Map(titleGroups.flat().map((title) => [title.competitionId, title])).values()];
-}
-
 async function getRetirementTop20History(playerId: number) {
   const items = await DatabaseClient.prisma.newsItem.findMany({
     orderBy: [{ publishedAt: 'asc' }, { id: 'asc' }],
@@ -6195,6 +6184,16 @@ async function getRetirementTop20History(playerId: number) {
 }
 
 async function getRetirementMajorHistory(playerId: number, stints: RetirementStint[]) {
+  const playedMatches = await DatabaseClient.prisma.$queryRaw<Array<{ matchId: number }>>`
+    SELECT DISTINCT "matchId"
+    FROM "MatchPlayerGameStat"
+    WHERE "playerId" = ${playerId}
+  `;
+  const playedMatchIds = playedMatches.map((match) => Number(match.matchId));
+  if (!playedMatchIds.length) {
+    return { appearances: 0, playoffAppearances: 0, wins: [], deepestMatch: null };
+  }
+
   const competitions = await DatabaseClient.prisma.competition.findMany({
     include: {
       competitors: { include: { team: true } },
@@ -6202,17 +6201,29 @@ async function getRetirementMajorHistory(playerId: number, stints: RetirementSti
       matches: {
         include: { competitors: { include: { team: true } }, players: { select: { id: true } } },
         orderBy: [{ round: 'desc' }, { date: 'desc' }, { id: 'desc' }],
-        where: { players: { some: { id: playerId } } },
+        where: { id: { in: playedMatchIds } },
       },
       tier: { include: { league: true } },
     },
     where: {
-      matches: { some: { players: { some: { id: playerId } } } },
-      tier: { league: { slug: Constants.LeagueSlug.ESPORTS_MAJOR } },
+      matches: { some: { id: { in: playedMatchIds } } },
+      tier: {
+        slug: {
+          in: [
+            Constants.TierSlug.MAJOR_CHALLENGERS_STAGE,
+            Constants.TierSlug.MAJOR_LEGENDS_STAGE,
+            Constants.TierSlug.MAJOR_CHAMPIONS_STAGE,
+          ],
+        },
+      },
     },
   });
+  // Challengers, Legends and Champions are separate Competition records, but
+  // together they form one Major edition. Older saves can have missing or
+  // stage-specific location/organizer values, so those fields must not split a
+  // single edition into multiple appearances.
   const eventKey = (competition: (typeof competitions)[number]) =>
-    `${competition.season ?? 0}:${competition.location || ''}:${competition.organizer || ''}`;
+    `${competition.federationId}:${competition.season ?? 0}`;
   const appearances = new Set(competitions.map(eventKey)).size;
   const playoffCompetitions = competitions.filter(
     (competition) => competition.tier.slug === Constants.TierSlug.MAJOR_CHAMPIONS_STAGE,
@@ -6532,6 +6543,504 @@ function buildRetirementAchievementSentences(
   return sentences;
 }
 
+type RetirementArticleStint = RetirementStint & {
+  stats: Awaited<ReturnType<typeof getPlayerAggregateStats>>;
+  titles: Awaited<ReturnType<typeof getRecentTeamTitles>>;
+};
+
+const RETIREMENT_OPENING_TEMPLATES = [
+  'PLAYER’s final active roster appearance came with TEAM before he stepped away from competition.',
+  'PLAYER’s final appearance on an active roster came with TEAM before he stepped away from competitive play.',
+  'PLAYER last represented TEAM before bringing his competitive career to a close.',
+  'TEAM marked the final stop in PLAYER’s competitive career before his retirement.',
+  'PLAYER concluded his time in active competition as a member of TEAM.',
+  'PLAYER’s last stint on an active roster was with TEAM before his departure from competition.',
+  'PLAYER represented TEAM during the closing chapter of his competitive career.',
+  'PLAYER brought his competitive journey to an end following his time with TEAM.',
+  'TEAM served as PLAYER’s final competitive home before he stepped away from active play.',
+  'PLAYER spent the final stage of his playing career on the roster of TEAM.',
+  'PLAYER’s competitive career came to a close following his tenure with TEAM.',
+  'PLAYER made his last active roster appearance with TEAM before retiring from competition.',
+  'TEAM was the last organization PLAYER represented during his competitive career.',
+  'PLAYER closed out his competitive playing career with TEAM.',
+  'Before stepping away from competition, PLAYER was last part of TEAM’s active roster.',
+  'PLAYER’s time as an active competitor ended following his spell with TEAM.',
+  'PLAYER entered retirement after concluding his final roster stint with TEAM.',
+  'The final chapter of PLAYER’s competitive journey unfolded under the banner of TEAM.',
+  'PLAYER finished his tenure as an active player with TEAM before leaving competition behind.',
+  'PLAYER’s career as an active competitor reached its conclusion with TEAM.',
+];
+
+const RETIREMENT_SINGLE_STINT_TEMPLATES = [
+  'Across his DURATION stint wearing TEAM’s colors, the AGE-year-old played MAPS maps, averaging a RATING rating.',
+  'During his DURATION tenure with TEAM, the AGE-year-old contested MAPS maps, recording an average rating of RATING.',
+  'Throughout his DURATION spell under the TEAM banner, the AGE-year-old played MAPS maps and registered an average rating of RATING.',
+  'Over the course of his DURATION stay with TEAM, the AGE-year-old accumulated MAPS maps with an average rating of RATING.',
+  'The AGE-year-old spent DURATION representing TEAM, playing MAPS maps and averaging a RATING rating.',
+  'In his DURATION run with TEAM, the AGE-year-old made MAPS map appearances, posting an average rating of RATING.',
+  'The AGE-year-old’s DURATION tenure with TEAM saw him compete across MAPS maps, averaging a RATING rating.',
+  'Representing TEAM for DURATION, the AGE-year-old recorded a RATING average rating across MAPS maps.',
+  'During the DURATION he spent on TEAM’s roster, the AGE-year-old played MAPS maps and maintained an average rating of RATING.',
+  'Across MAPS maps played during his DURATION stint with TEAM, the AGE-year-old averaged a RATING rating.',
+  'The AGE-year-old concluded his DURATION spell with TEAM having played MAPS maps and recorded an average rating of RATING.',
+  'Wearing TEAM’s colors for DURATION, the AGE-year-old registered an average rating of RATING over MAPS maps.',
+  'His DURATION association with TEAM saw the AGE-year-old contest MAPS maps, finishing with an average rating of RATING.',
+  'The AGE-year-old featured in MAPS maps throughout his DURATION tenure with TEAM, posting a RATING average rating.',
+  'During his DURATION chapter with TEAM, the AGE-year-old competed in MAPS maps, averaging a RATING rating.',
+  'The AGE-year-old’s DURATION spell representing TEAM yielded MAPS maps played and an average rating of RATING.',
+  'Over his DURATION period on TEAM’s active roster, the AGE-year-old recorded a RATING average rating across MAPS maps.',
+  'Having represented TEAM for DURATION, the AGE-year-old finished his competitive career with MAPS maps played and an average rating of RATING.',
+  'The AGE-year-old amassed MAPS map appearances during his DURATION stint with TEAM, registering an average rating of RATING.',
+  'His DURATION journey under the TEAM banner saw the AGE-year-old play MAPS maps, concluding his tenure with an average rating of RATING.',
+];
+
+const RETIREMENT_MAJOR_TEMPLATES = [
+  'During his time with the team, he participated in MAJORS Majors, OUTCOME.',
+  'Throughout his tenure, he competed at MAJORS Majors, OUTCOME.',
+  'His spell with the team included MAJORS Major appearances, OUTCOME.',
+  'Representing the team at MAJORS Majors, he OUTCOME.',
+  'Over the course of his tenure, he attended MAJORS Majors, OUTCOME.',
+  'His time on the roster saw him compete at MAJORS Majors, OUTCOME.',
+  'Across MAJORS Major campaigns with the team, he OUTCOME.',
+  'He featured in MAJORS Majors during his stint, OUTCOME.',
+  'While representing the team, he made MAJORS Major appearances, OUTCOME.',
+  'His competitive tenure included participation in MAJORS Majors, OUTCOME.',
+  'The player contested MAJORS Majors under the team’s banner, OUTCOME.',
+  'His Major record with the team consisted of MAJORS appearances, OUTCOME.',
+  'During his spell on the roster, he took part in MAJORS Majors, OUTCOME.',
+  'Across his MAJORS Major appearances for the team, he OUTCOME.',
+  'His journey with the team featured MAJORS Major campaigns, OUTCOME.',
+  'He represented the team across MAJORS Majors, OUTCOME.',
+  'Throughout his time on the active roster, he competed in MAJORS Majors, OUTCOME.',
+  'His stint yielded MAJORS Major appearances, OUTCOME.',
+  'At Major level, he represented the team on MAJORS occasions, OUTCOME.',
+  'He concluded his tenure with MAJORS Major appearances to his name, OUTCOME.',
+];
+
+const RETIREMENT_TROPHY_TEMPLATES = [
+  'He was fortunate enough to lift COUNT trophies during his time with the team, TITLE_CLAUSE.',
+  'His tenure with the team yielded COUNT trophies, TITLE_CLAUSE.',
+  'During his time on the roster, he secured COUNT tournament victories, TITLE_CLAUSE.',
+  'He enjoyed trophy success on COUNT occasions with the team, TITLE_CLAUSE.',
+  'His spell with the team saw him claim COUNT titles, TITLE_CLAUSE.',
+  'Throughout his tenure, he lifted COUNT trophies under the team’s banner, TITLE_CLAUSE.',
+  'He added COUNT trophies to his competitive résumé during his stint, TITLE_CLAUSE.',
+  'His time with the team was highlighted by COUNT tournament victories, TITLE_CLAUSE.',
+  'Together with his teammates, he secured COUNT championship titles, TITLE_CLAUSE.',
+  'He emerged victorious at COUNT tournaments during his tenure, TITLE_CLAUSE.',
+  'His competitive journey with the team brought him COUNT trophies, TITLE_CLAUSE.',
+  'While representing the team, he claimed silverware on COUNT occasions, TITLE_CLAUSE.',
+  'He concluded his stint with COUNT tournament titles to his name, TITLE_CLAUSE.',
+  'Among his achievements with the team were COUNT trophy victories, TITLE_CLAUSE.',
+  'His time on the active roster saw him celebrate COUNT tournament triumphs, TITLE_CLAUSE.',
+  'He experienced championship success on COUNT occasions during his spell with the team, TITLE_CLAUSE.',
+  'Representing the team, he managed to secure COUNT trophies, TITLE_CLAUSE.',
+  'His list of accomplishments with the team featured COUNT tournament victories, TITLE_CLAUSE.',
+  'Over the course of his tenure, he stood victorious at COUNT tournaments, TITLE_CLAUSE.',
+  'He walked away from his time with the team having secured COUNT trophies, TITLE_CLAUSE.',
+];
+
+const RETIREMENT_LATER_STINT_TEMPLATES = [
+  'Later in YEAR, he went on to join TEAM, spending DURATION with the team and averaging a RATING rating across MAPS maps.',
+  'Later that year, he made the move to TEAM, where he recorded an average rating of RATING across MAPS maps during his DURATION stint.',
+  'He subsequently joined TEAM in YEAR, representing the team for DURATION and posting an average rating of RATING over MAPS maps.',
+  'His next destination came in YEAR with TEAM, where he spent DURATION, averaging a RATING rating across MAPS maps.',
+  'In YEAR, he embarked on a new chapter with TEAM, playing MAPS maps over DURATION and recording an average rating of RATING.',
+  'He found a new competitive home in TEAM later in YEAR, registering a RATING average rating across MAPS maps during his DURATION tenure.',
+  'Later in YEAR, he linked up with TEAM, representing the side for DURATION and averaging a RATING rating over MAPS maps.',
+  'His competitive journey continued with TEAM in YEAR, where his DURATION stint saw him play MAPS maps with an average rating of RATING.',
+  'A move to TEAM followed later in YEAR, with his DURATION spell yielding MAPS maps played and an average rating of RATING.',
+  'In YEAR, he transitioned to TEAM, spending DURATION on the roster and recording an average rating of RATING across MAPS maps.',
+  'TEAM became his next competitive home in YEAR, with the player averaging a RATING rating across MAPS maps throughout his DURATION stay.',
+  'He continued his playing career under the TEAM banner in YEAR, posting an average rating of RATING over MAPS maps during his DURATION tenure.',
+  'Later in YEAR, he took his talents to TEAM, where he contested MAPS maps over DURATION, averaging a RATING rating.',
+  'His next career chapter saw him join TEAM in YEAR, representing the team for DURATION and registering an average rating of RATING across MAPS maps.',
+  'He donned TEAM’s colors later in YEAR, spending DURATION with the side and averaging a RATING rating across MAPS maps.',
+  'In YEAR, he moved on to TEAM, with his DURATION tenure producing MAPS map appearances and an average rating of RATING.',
+  'His career path led him to TEAM later in YEAR, where he played MAPS maps over the course of DURATION, recording an average rating of RATING.',
+  'He became part of TEAM’s roster in YEAR, maintaining an average rating of RATING across MAPS maps during his DURATION spell.',
+  'The next stop in his competitive journey came with TEAM in YEAR, where he spent DURATION and posted a RATING average rating over MAPS maps.',
+  'Later in YEAR, he began a DURATION stint with TEAM, ultimately recording an average rating of RATING across MAPS maps.',
+];
+
+const RETIREMENT_CAREER_OVERVIEW_TEMPLATES = [
+  'During his time competing at the professional level, he represented COUNT teams, with his final stint coming with TEAM.',
+  'Throughout his professional career, he featured for COUNT teams, concluding his competitive journey with TEAM.',
+  'Over the course of his professional career, he represented COUNT different teams, with TEAM serving as his final competitive home.',
+  'His professional career saw him represent COUNT teams, the last of which was TEAM.',
+  'Across his years in professional competition, he played for COUNT teams before bringing his career to a close with TEAM.',
+  'He represented COUNT teams throughout his professional playing career, with his final roster stint coming with TEAM.',
+  'His journey through professional competition took him across COUNT teams, eventually concluding with TEAM.',
+  'During his career as a professional player, he wore the colors of COUNT teams, with TEAM being his last.',
+  'His time in the professional scene encompassed stints with COUNT teams, culminating in his tenure with TEAM.',
+  'Having represented COUNT teams throughout his professional career, he made his final competitive appearances with TEAM.',
+  'His professional journey featured spells with COUNT different teams, with the closing chapter unfolding under the TEAM banner.',
+  'He competed under the banners of COUNT teams throughout his career, ultimately stepping away from competition following his stint with TEAM.',
+  'His career at the professional level included COUNT different teams, with his final destination being TEAM.',
+  'Throughout his time as an active professional, he represented COUNT teams before concluding his playing career with TEAM.',
+  'His professional playing career spanned COUNT teams, ending with his tenure on TEAM’s roster.',
+  'Over the course of his competitive journey, he donned the colors of COUNT professional teams, the last being TEAM.',
+  'He accumulated stints with COUNT teams during his professional career, with TEAM marking his final stop.',
+  'His path through the professional scene saw him feature for COUNT teams, eventually closing out his career with TEAM.',
+  'Across his professional playing days, he represented COUNT different teams, spending the final chapter of his career with TEAM.',
+  'Before stepping away from professional competition, he represented a total of COUNT teams, with TEAM being the final organization he played for.',
+];
+
+const RETIREMENT_FINAL_TROPHY_TEMPLATES = [
+  'During his final stint with TEAM, he managed to lift COUNT trophies, TITLE_CLAUSE.',
+  'His final chapter in professional competition saw him secure COUNT trophies with TEAM, TITLE_CLAUSE.',
+  'Before stepping away from competition, he claimed COUNT tournament victories with TEAM, TITLE_CLAUSE.',
+  'His tenure with TEAM brought him COUNT additional trophies, TITLE_CLAUSE.',
+  'He rounded off his professional career with COUNT tournament victories under the TEAM banner, TITLE_CLAUSE.',
+  'While representing TEAM, he enjoyed championship success on COUNT occasions, TITLE_CLAUSE.',
+  'His final spell as an active player yielded COUNT trophies, TITLE_CLAUSE.',
+  'He added COUNT trophies to his career tally during his time with TEAM, TITLE_CLAUSE.',
+  'The closing chapter of his competitive journey featured COUNT tournament triumphs with TEAM, TITLE_CLAUSE.',
+  'His last stint in professional competition saw him lift silverware on COUNT occasions, TITLE_CLAUSE.',
+  'He experienced further trophy success with TEAM, securing COUNT titles before his retirement, TITLE_CLAUSE.',
+  'His time on TEAM’s roster was highlighted by COUNT tournament victories, TITLE_CLAUSE.',
+  'Before bringing his playing career to a close, he secured COUNT championship titles with TEAM, TITLE_CLAUSE.',
+  'His final tenure in the professional scene produced COUNT trophy victories, TITLE_CLAUSE.',
+  'Wearing TEAM’s colors, he emerged victorious at COUNT tournaments, TITLE_CLAUSE.',
+  'He concluded his time with TEAM having claimed COUNT trophies, TITLE_CLAUSE.',
+  'Among the achievements of his final roster stint were COUNT tournament victories, TITLE_CLAUSE.',
+  'His last competitive chapter brought him championship success on COUNT occasions, TITLE_CLAUSE.',
+  'Together with his teammates at TEAM, he lifted COUNT trophies before stepping away from professional play, TITLE_CLAUSE.',
+  'His final stop in professional competition proved fruitful in terms of silverware, with COUNT tournament victories, TITLE_CLAUSE.',
+];
+
+const RETIREMENT_FINAL_NO_TROPHY_TEMPLATES = [
+  'During his final stint with TEAM, he was unable to add any trophies to his name.',
+  'His final chapter in professional competition came to a close without any tournament victories.',
+  'Throughout his tenure with TEAM, he was unable to secure any silverware.',
+  'His time with TEAM did not yield any championship titles before his retirement.',
+  'He concluded his professional career without having lifted a trophy with TEAM.',
+  'His final spell as an active player did not produce any tournament victories.',
+  'Despite his time spent representing TEAM, trophy success eluded him during his final stint.',
+  'He was unable to secure a tournament title under the TEAM banner before stepping away from competition.',
+  'The closing chapter of his competitive journey passed without any additions to his trophy cabinet.',
+  'His last tenure in professional competition ended without any silverware to show for it.',
+  'He departed TEAM without having experienced championship success with the roster.',
+  'His time wearing TEAM’s colors did not result in any trophy victories.',
+  'Before bringing his competitive career to a close, he was unable to claim a title with TEAM.',
+  'His final roster stint proved fruitless in terms of silverware.',
+  'He finished his tenure with TEAM without securing a tournament victory.',
+  'No championship titles were secured during his final spell in the professional scene.',
+  'His stint with TEAM ultimately came to an end without any trophy success.',
+  'He stepped away from professional competition having failed to lift silverware during his final tenure.',
+  'Tournament success remained elusive throughout his time on TEAM’s roster.',
+  'His final competitive chapter concluded without a trophy victory under the TEAM banner.',
+];
+
+const RETIREMENT_BENCH_TEMPLATES = [
+  'In DATE, he was benched by TEAM, solidifying his decision to retire from professional competition.',
+  'TEAM moved him to the bench in DATE, ultimately cementing his decision to step away from competitive play.',
+  'His benching in DATE by TEAM marked a turning point in his decision to retire.',
+  'In DATE, he was moved to TEAM’s inactive roster, reinforcing his decision to bring his playing career to a close.',
+  'Following his removal from TEAM’s active lineup in DATE, he ultimately decided to retire from competition.',
+  'His time on TEAM’s active roster came to an end in DATE, with his subsequent benching solidifying his retirement decision.',
+  'TEAM relegated him to the bench in DATE, further influencing his decision to step away from the professional scene.',
+  'In DATE, he found himself on TEAM’s bench, ultimately deciding to close the chapter on his competitive career.',
+  'His move to TEAM’s inactive roster in DATE preceded his decision to retire from professional play.',
+  'Having been benched by TEAM in DATE, he eventually opted to bring his competitive career to an end.',
+  'In DATE, TEAM removed him from its starting lineup, a development that ultimately contributed to his retirement.',
+  'His professional playing career approached its conclusion in DATE, when TEAM moved him to the bench.',
+  'The decision by TEAM to bench him in DATE further cemented his intentions to retire from competition.',
+  'After being sidelined by TEAM in DATE, he made the decision to step away from professional play.',
+  'His active playing days with TEAM came to an end in DATE following his benching, paving the way for his retirement.',
+  'In DATE, his tenure on TEAM’s active roster ended with a move to the bench, preceding his eventual retirement.',
+  'He was placed on TEAM’s inactive roster in DATE, a development that reinforced his decision to retire.',
+  'His benching by TEAM in DATE marked the beginning of the closing chapter of his professional career.',
+  'Following TEAM’s decision to move him out of its active lineup in DATE, he opted to call time on his playing career.',
+  'In DATE, TEAM benched the player, marking his final departure from active competition before his retirement.',
+];
+
+const RETIREMENT_INTERVIEW_INTRO_TEMPLATES = [
+  'When we spoke to PLAYER in an interview, he had the following to say:',
+  'Speaking to us in an interview, PLAYER stated:',
+  'In an interview with us, PLAYER shared the following:',
+  'During our conversation with PLAYER, he had the following to say:',
+  'When we caught up with PLAYER, he shared the following remarks:',
+  'In our interview with PLAYER, he offered the following insight:',
+  'PLAYER spoke to us about his retirement, stating:',
+  'When discussing his departure from professional competition with us, PLAYER remarked:',
+  'Reflecting on his competitive career during our interview, PLAYER said:',
+  'In a conversation with us, PLAYER shared his thoughts:',
+  'When asked about his decision to retire, PLAYER responded:',
+  'Speaking with us about the conclusion of his playing career, PLAYER stated:',
+  'PLAYER offered the following perspective during our interview:',
+  'We spoke with PLAYER about his retirement, to which he had the following to say:',
+  'During an interview with us, PLAYER reflected on his competitive journey:',
+  'When we had the opportunity to speak with PLAYER, he shared the following:',
+  'Discussing his retirement in an interview with us, PLAYER remarked:',
+  'PLAYER shared the following thoughts when we spoke to him:',
+  'As part of our interview with PLAYER, he offered the following remarks:',
+  'Reflecting on his time in professional competition, PLAYER told us:',
+];
+
+const RETIREMENT_INTERVIEW_QUOTES = [
+  'I knew I was going to retire at some point, and I felt like this was the right time.',
+  'It wasn’t an easy decision to make, but deep down, I knew it would be best to stop now.',
+  'Who knows? Maybe you’ll see me in a VALORANT team soon [laughs].',
+  'I just don’t have the same passion for competing that I used to. Once you lose that, it’s difficult to keep going.',
+  'I’ve been thinking about retirement for a while now, and I finally felt ready to make that decision.',
+  'There are things outside of the game that I want to focus on. I’ve sacrificed a lot to compete professionally, and it’s time to prioritize other things.',
+  'I still love the game, but I don’t think I have the motivation to put in the hours required to compete at this level anymore.',
+  'I felt like I had reached a point in my career where I couldn’t give much more. I’m happy with what I’ve accomplished.',
+  'The constant traveling, practicing and competing eventually caught up with me. I think it’s time to experience something different.',
+  'I don’t necessarily see this as the end of my involvement in esports. I could see myself coaching or doing something behind the scenes in the future.',
+  'I wasn’t performing at the level I expected of myself anymore, and I didn’t want to continue playing just for the sake of it.',
+  'At some point, you have to ask yourself whether you’re still enjoying what you’re doing. For me, the answer had changed.',
+  'I’d rather step away now and look back fondly on my career than continue playing until I completely lose my love for the game.',
+  'I’ve had some incredible experiences throughout my career, but I feel like I’m ready for whatever comes next.',
+  'I want to spend more time with the people closest to me. Being a professional player doesn’t always give you that opportunity.',
+  'I considered continuing for a little longer, but I didn’t feel like starting over with another team was the right move for me.',
+  'Maybe I’ll regret it in a few months and start grinding FACEIT again [laughs]. For now, though, I’m comfortable with my decision.',
+  'I’ve always been interested in pursuing other opportunities, and retiring gives me the freedom to finally explore them.',
+  'There wasn’t one particular moment that made me decide to retire. It was more of a feeling that gradually developed over time.',
+  'It’s strange knowing that I won’t be competing anymore, but every player reaches this point eventually. I’m grateful for the journey.',
+];
+
+function fillRetirementTemplate(template: string, values: Record<string, string | number>) {
+  return Object.entries(values)
+    .reduce((result, [key, value]) => result.split(key).join(String(value)), template)
+    .replace(/\b1 Majors\b/g, '1 Major')
+    .replace(/\b1 maps\b/g, '1 map')
+    .replace(/\b1 map appearances\b/g, '1 map appearance')
+    .replace(/\b1 teams\b/g, '1 team')
+    .replace(/\b1 trophies\b/g, '1 trophy')
+    .replace(/\b1 tournament victories\b/g, '1 tournament victory')
+    .replace(/\b1 championship titles\b/g, '1 championship title')
+    .replace(/\b1 trophy victories\b/g, '1 trophy victory')
+    .replace(/\b1 tournament titles\b/g, '1 tournament title')
+    .replace(/\b1 tournament triumphs\b/g, '1 tournament triumph')
+    .replace(/\b1 titles\b/g, '1 title')
+    .replace(/\b1 occasions\b/g, 'one occasion');
+}
+
+function retirementTrophyClause(titles: RetirementArticleStint['titles'], seed: number) {
+  const list = formatCompetitionTitleList(titles);
+
+  if (titles.length !== 1) return `including ${list}`;
+  return pickVariant(
+    [`namely ${list}`, `that being ${list}`, `courtesy of a victory at ${list}`],
+    seed,
+  );
+}
+
+function retirementMajorOutcome(history: Awaited<ReturnType<typeof getRetirementMajorHistory>>) {
+  if (history.wins.length) {
+    return `reaching the playoffs ${history.playoffAppearances} time${history.playoffAppearances === 1 ? '' : 's'} and winning ${history.wins.length} of them`;
+  }
+  if (history.playoffAppearances) {
+    return `reaching the playoffs ${history.playoffAppearances} time${history.playoffAppearances === 1 ? '' : 's'} without lifting the trophy`;
+  }
+  return 'failing to make any deep runs';
+}
+
+async function buildRetirementStoryContent(args: {
+  player: {
+    id: number;
+    name: string;
+    age: number | null;
+    starter: boolean;
+    team: RetirementStint['team'];
+    careerStints: RetirementStint[];
+  };
+  relatedTeam: RetirementStint['team'];
+  publishedAt: Date;
+  majorHistory: Awaited<ReturnType<typeof getRetirementMajorHistory>>;
+  careerMvps: CompetitionMvpSeed[];
+  top20History: Awaited<ReturnType<typeof getRetirementTop20History>>;
+}) {
+  const activeStints = args.player.careerStints
+    .filter((stint) => stint.starter && stint.team)
+    .slice()
+    .sort((a, b) => a.startedAt.getTime() - b.startedAt.getTime() || a.id - b.id);
+  const stints: RetirementArticleStint[] = await Promise.all(
+    activeStints.map(async (stint) => {
+      const endedAt = stint.endedAt || args.publishedAt;
+      const [stats, titles] = await Promise.all([
+        getPlayerAggregateStats(args.player.id, stint.teamId, stint.startedAt, endedAt),
+        getRecentTeamTitles(
+          stint.teamId,
+          endedAt,
+          { careerStints: args.player.careerStints },
+          stint.startedAt,
+        ),
+      ]);
+      return { ...stint, stats, titles };
+    }),
+  );
+  const finalStint = stints[stints.length - 1] || null;
+  const relatedTeam = args.relatedTeam || finalStint?.team || null;
+  const playerLabel = playerLink(args.player);
+  const teamLabel = teamLink(relatedTeam);
+  const opening = relatedTeam
+    ? fillRetirementTemplate(pickVariant(RETIREMENT_OPENING_TEMPLATES, args.player.id + 11), {
+        PLAYER: playerLabel,
+        TEAM: teamLabel,
+      })
+    : `${playerLabel} has stepped away from professional competition.`;
+  const paragraphs: string[] = [];
+  const shortParagraphs: string[] = [];
+
+  if (stints.length) {
+    const first = stints[0];
+    const firstEnd = first.endedAt || args.publishedAt;
+    const firstStats = first.stats;
+    if (first.team && firstStats) {
+      const singleStintTemplate = pickVariant(
+        RETIREMENT_SINGLE_STINT_TEMPLATES,
+        args.player.id + 17,
+      )
+        .replace(/The AGE-year-old/g, args.player.age ? 'The AGE-year-old' : 'The veteran')
+        .replace(/the AGE-year-old/g, args.player.age ? 'the AGE-year-old' : 'the veteran');
+      const firstSentence = fillRetirementTemplate(singleStintTemplate, {
+        AGE: args.player.age || '',
+        DURATION: formatContractDuration(first.startedAt, firstEnd) || 'career-long',
+        MAPS: firstStats.maps,
+        RATING: formatRating(firstStats.rating),
+        TEAM: teamLink(first.team),
+      });
+      const majorSentence =
+        stints.length === 1 && args.majorHistory.appearances
+          ? fillRetirementTemplate(pickVariant(RETIREMENT_MAJOR_TEMPLATES, args.player.id + 23), {
+              MAJORS: args.majorHistory.appearances,
+              OUTCOME: retirementMajorOutcome(args.majorHistory),
+            })
+          : '';
+      const firstCareerParagraph = [firstSentence, majorSentence].filter(Boolean).join(' ');
+      paragraphs.push(firstCareerParagraph);
+      if (stints.length === 1) shortParagraphs.push(firstCareerParagraph);
+    }
+
+    if (stints.length === 1 && first.titles.length) {
+      const trophySentence = fillRetirementTemplate(
+        pickVariant(RETIREMENT_TROPHY_TEMPLATES, args.player.id + 29),
+        {
+          COUNT: first.titles.length,
+          TITLE_CLAUSE: retirementTrophyClause(first.titles, args.player.id + 31),
+        },
+      );
+      paragraphs.push(trophySentence);
+      shortParagraphs.push(trophySentence);
+    }
+
+    if (stints.length > 1) {
+      stints.slice(1).forEach((stint, index) => {
+        if (!stint.team || !stint.stats) return;
+        paragraphs.push(
+          fillRetirementTemplate(
+            pickVariant(RETIREMENT_LATER_STINT_TEMPLATES, args.player.id + 37 + index),
+            {
+              DURATION:
+                formatContractDuration(stint.startedAt, stint.endedAt || args.publishedAt) ||
+                'his time',
+              MAPS: stint.stats.maps,
+              RATING: formatRating(stint.stats.rating),
+              TEAM: teamLink(stint.team),
+              YEAR: stint.startedAt.getFullYear(),
+            },
+          ),
+        );
+      });
+      const distinctTeams = new Set(stints.map((stint) => stint.teamId).filter(Boolean)).size;
+      if (finalStint?.team) {
+        const overviewSentence = fillRetirementTemplate(
+          pickVariant(RETIREMENT_CAREER_OVERVIEW_TEMPLATES, args.player.id + 43),
+          { COUNT: distinctTeams, TEAM: teamLink(finalStint.team) },
+        );
+        paragraphs.push(overviewSentence);
+        shortParagraphs.push(overviewSentence);
+        const careerStats = stints.reduce(
+          (total, stint) => ({
+            maps: total.maps + (stint.stats?.maps || 0),
+            weightedRating:
+              total.weightedRating + (stint.stats ? stint.stats.rating * stint.stats.maps : 0),
+          }),
+          { maps: 0, weightedRating: 0 },
+        );
+        if (careerStats.maps) {
+          shortParagraphs.push(
+            `Across those stints, he played ${mapCountLabel(careerStats.maps)} at an average rating of ${formatRating(careerStats.weightedRating / careerStats.maps)}.`,
+          );
+        }
+        const careerMajorSentence = buildRetirementMajorSentence(
+          args.player.age,
+          args.majorHistory,
+          args.player.id + 45,
+        );
+        if (careerMajorSentence) {
+          paragraphs.push(careerMajorSentence);
+          shortParagraphs.push(careerMajorSentence);
+        }
+        const finalTrophySentence = finalStint.titles.length
+          ? fillRetirementTemplate(
+              pickVariant(RETIREMENT_FINAL_TROPHY_TEMPLATES, args.player.id + 47),
+              {
+                COUNT: finalStint.titles.length,
+                TEAM: teamLink(finalStint.team),
+                TITLE_CLAUSE: retirementTrophyClause(finalStint.titles, args.player.id + 49),
+              },
+            )
+          : fillRetirementTemplate(
+              pickVariant(RETIREMENT_FINAL_NO_TROPHY_TEMPLATES, args.player.id + 47),
+              { TEAM: teamLink(finalStint.team) },
+            );
+        paragraphs.push(finalTrophySentence);
+        shortParagraphs.push(finalTrophySentence);
+      }
+    }
+  }
+
+  const benchStint = args.player.careerStints
+    .filter((stint) => !stint.starter && stint.teamId === relatedTeam?.id)
+    .sort((a, b) => b.startedAt.getTime() - a.startedAt.getTime())[0];
+  if (benchStint && relatedTeam) {
+    const benchSentence = fillRetirementTemplate(
+      pickVariant(RETIREMENT_BENCH_TEMPLATES, args.player.id + 53),
+      {
+        DATE: format(benchStint.startedAt, 'MMMM yyyy'),
+        TEAM: teamLink(relatedTeam),
+      },
+    );
+    paragraphs.push(benchSentence);
+    shortParagraphs.push(benchSentence);
+  }
+
+  const accolades = buildRetirementAchievementSentences(
+    args.careerMvps,
+    args.top20History,
+    args.player.id,
+  );
+  if (accolades.length) {
+    paragraphs.push(`**Individual accolades**\n\n${accolades.join(' ')}`);
+    shortParagraphs.push(accolades.join(' '));
+  }
+
+  const interviewIntro = fillRetirementTemplate(
+    pickVariant(RETIREMENT_INTERVIEW_INTRO_TEMPLATES, args.player.id + 59),
+    { PLAYER: playerLabel },
+  );
+  const quote = pickVariant(RETIREMENT_INTERVIEW_QUOTES, args.player.id + 61);
+  paragraphs.push(`${interviewIntro}\n\n> “${quote}”`);
+
+  return {
+    body: [opening, ...paragraphs].filter(Boolean).join('\n\n'),
+    shortBody: [opening, ...shortParagraphs].filter(Boolean).join('\n\n'),
+    careerHistory: stints.map((stint) => ({
+      endedAt: (stint.endedAt || args.publishedAt).toISOString(),
+      maps: stint.stats?.maps ?? null,
+      rating: stint.stats ? Number(formatRating(stint.stats.rating)) : null,
+      startedAt: stint.startedAt.toISOString(),
+      team: stint.team
+        ? { id: stint.team.id, name: stint.team.name, blazon: stint.team.blazon }
+        : null,
+    })),
+  };
+}
+
 /** Creates the single retirement story appropriate for an NPC's final career situation. */
 export async function createNpcRetirementItem(args: { playerId: number; publishedAt: Date }) {
   const player = await DatabaseClient.prisma.player.findFirst({
@@ -6579,7 +7088,6 @@ export async function createNpcRetirementItem(args: { playerId: number; publishe
     getTransferShortTeamIds(),
   ]);
   const currentTeam = player.team;
-  const firstStint = player.careerStints.find((stint) => stint.team && stint.starter) || null;
   const lastStint =
     player.careerStints
       .slice()
@@ -6590,11 +7098,10 @@ export async function createNpcRetirementItem(args: { playerId: number; publishe
   const lastTeamIsTop = !!lastTeam && topTeamIds.has(lastTeam.id);
   const currentTeamIsShortEligible = !!currentTeam && transferShortTeamIds.has(currentTeam.id);
   const lastTeamIsShortEligible = !!lastTeam && transferShortTeamIds.has(lastTeam.id);
-  const [majorHistory, careerMvps, top20History, careerTitles] = await Promise.all([
+  const [majorHistory, careerMvps, top20History] = await Promise.all([
     getRetirementMajorHistory(player.id, player.careerStints),
     findCompetitionMvps({ playerId: player.id }),
     getRetirementTop20History(player.id),
-    getRetirementTitles(player.careerStints, args.publishedAt),
   ]);
   const hasArticleLevelAchievement = Boolean(
     majorHistory.wins.length || careerMvps.length || top20History,
@@ -6618,253 +7125,17 @@ export async function createNpcRetirementItem(args: { playerId: number; publishe
   const thankYouGraphic = currentTeam ? getThankYouGraphic(currentTeam, player) : null;
   const publishedAt = new Date(startOfDay(args.publishedAt).getTime() + player.id);
   const isRetirementShort = type === 'SHORT';
-  const headline = isRetirementShort
-    ? retirementHeadline(player.name, player.id)
-    : `${player.name} retires`;
-  const summary = isRetirementShort ? retirementSummary(player.name, player.id) : '';
-  const firstTeam = firstStint?.team || null;
-  const firstTeamLabel = teamLink(firstTeam);
-  const lastTeamLabel = teamLink(relatedTeam);
-  const firstStintEnd = firstStint?.endedAt || args.publishedAt;
-  const finalActiveStint =
-    player.careerStints
-      .slice()
-      .reverse()
-      .find((stint) => stint.starter && stint.teamId === relatedTeam?.id) || null;
-  const finalActiveEnd = finalActiveStint?.endedAt || args.publishedAt;
-  const includeRetirementShortCopy = isRetirementShort;
-  const [firstStats, finalStats, firstTitles] = includeRetirementShortCopy
-    ? await Promise.all([
-        firstStint && firstTeam
-          ? getPlayerAggregateStats(player.id, firstTeam.id, firstStint.startedAt, firstStintEnd)
-          : null,
-        finalActiveStint && relatedTeam
-          ? getPlayerAggregateStats(
-              player.id,
-              relatedTeam.id,
-              finalActiveStint.startedAt,
-              finalActiveEnd,
-            )
-          : null,
-        firstStint && firstTeam
-          ? getRecentTeamTitles(firstTeam.id, firstStintEnd, player, firstStint.startedAt)
-          : [],
-      ])
-    : [null, null, []];
-  const immediateContext = relatedTeam
-    ? pickVariant(
-        [
-          `${playerLink(player)} had most recently represented ${lastTeamLabel} before stepping away from competition.`,
-          `${playerLink(player)}'s final spell came with ${lastTeamLabel}, where he remained until announcing his retirement.`,
-          `The decision comes after ${playerLink(player)}'s most recent stint with ${lastTeamLabel}.`,
-          `${playerLink(player)} had last competed under the ${lastTeamLabel} banner before calling time on his career.`,
-          `${playerLink(player)} most recently featured for ${lastTeamLabel} prior to his retirement.`,
-          `${playerLink(player)}'s final chapter as an active competitor was spent with ${lastTeamLabel}.`,
-          `The retirement follows ${playerLink(player)}'s latest stint with ${lastTeamLabel}.`,
-          `${playerLink(player)} had been part of ${lastTeamLabel} before deciding to step away from professional play.`,
-          `${playerLink(player)} leaves competition after most recently playing for ${lastTeamLabel}.`,
-          `${playerLink(player)}'s last appearance in professional play came as part of ${lastTeamLabel}.`,
-          `The announcement brings an end to a spell that most recently saw ${playerLink(player)} compete for ${lastTeamLabel}.`,
-          `${playerLink(player)} had remained with ${lastTeamLabel} up until his decision to retire.`,
-          `${playerLink(player)} closes out his playing career following a final stint with ${lastTeamLabel}.`,
-          `${playerLink(player)}'s most recent home was ${lastTeamLabel} before he opted to retire from competition.`,
-          `The retirement comes after ${playerLink(player)} spent his latest period in the professional scene with ${lastTeamLabel}.`,
-          `${playerLink(player)} had last been active with ${lastTeamLabel} before announcing the end of his career.`,
-          `${playerLink(player)} steps away after his most recent competitive stint with ${lastTeamLabel}.`,
-          `${playerLink(player)} ends his playing career after last representing ${lastTeamLabel}.`,
-          `The decision to retire follows ${playerLink(player)}'s time with ${lastTeamLabel}, his most recent organization.`,
-          `${playerLink(player)}'s final active roster appearance came with ${lastTeamLabel} before he stepped away from competition.`,
-        ],
-        player.id + 11,
-      )
-    : null;
-  const firstCareerSentence = firstTeam
-    ? pickVariant(
-        [
-          `His career began with ${firstTeamLabel}, where he first entered professional competition.`,
-          `His professional journey started with ${firstTeamLabel}.`,
-          `His first recorded team was ${firstTeamLabel}, marking the beginning of his competitive career.`,
-          `His career got underway with ${firstTeamLabel}.`,
-          `His first steps in professional play came with ${firstTeamLabel}.`,
-          `His competitive career started under the ${firstTeamLabel} banner.`,
-          `His journey in the professional scene began with ${firstTeamLabel}.`,
-          `His first stint in competitive play came with ${firstTeamLabel}.`,
-          `His career started at ${firstTeamLabel}, where he made his first appearances at the professional level.`,
-          `His first chapter in professional competition was with ${firstTeamLabel}.`,
-          `His earliest recorded stint came as part of ${firstTeamLabel}.`,
-          `His path through the professional scene began with ${firstTeamLabel}.`,
-          `His introduction to professional competition came with ${firstTeamLabel}.`,
-          `His first known team in the competitive scene was ${firstTeamLabel}.`,
-          `His playing career began at ${firstTeamLabel} before later moves elsewhere.`,
-          `His first recorded appearances came while representing ${firstTeamLabel}.`,
-          `His professional career traces back to an initial stint with ${firstTeamLabel}.`,
-          `His first spell in the scene came with ${firstTeamLabel}.`,
-          `His career began to take shape during his time with ${firstTeamLabel}.`,
-          `His opening chapter as a professional player came with ${firstTeamLabel}.`,
-        ],
-        player.id + 17,
-      )
-    : null;
-  const firstStatsSentence = firstStats
-    ? firstTitles.length
-      ? pickVariant(
-          [
-            `During that stint, he played ${mapCountLabel(firstStats.maps)} and recorded an average rating of ${formatRating(firstStats.rating)}, helping the team win ${formatCompetitionTitleList(firstTitles)}.`,
-            `Across ${mapCountLabel(firstStats.maps)} during the stint, he averaged a ${formatRating(firstStats.rating)} rating while helping the team claim ${formatCompetitionTitleList(firstTitles)}.`,
-            `His time with the team saw him play ${mapCountLabel(firstStats.maps)} at a ${formatRating(firstStats.rating)} average, alongside victories at ${formatCompetitionTitleList(firstTitles)}.`,
-            `Over the course of the stint, he featured in ${mapCountLabel(firstStats.maps)} and averaged ${formatRating(firstStats.rating)}, helping the side lift trophies at ${formatCompetitionTitleList(firstTitles)}.`,
-            `He recorded a ${formatRating(firstStats.rating)} average rating across ${mapCountLabel(firstStats.maps)} while contributing to triumphs at ${formatCompetitionTitleList(firstTitles)}.`,
-            `Across his stint, he played ${mapCountLabel(firstStats.maps)} at a ${formatRating(firstStats.rating)} average and collected titles at ${formatCompetitionTitleList(firstTitles)}.`,
-            `His spell with the team included ${mapCountLabel(firstStats.maps)} at an average rating of ${formatRating(firstStats.rating)}, as well as wins at ${formatCompetitionTitleList(firstTitles)}.`,
-            `During his time in the lineup, he averaged ${formatRating(firstStats.rating)} across ${mapCountLabel(firstStats.maps)} and helped secure ${formatCompetitionTitleList(firstTitles)}.`,
-            `He accumulated ${mapCountLabel(firstStats.maps)} during the stint, posting a ${formatRating(firstStats.rating)} average while winning ${formatCompetitionTitleList(firstTitles)}.`,
-            `Over ${mapCountLabel(firstStats.maps)} with the team, he averaged ${formatRating(firstStats.rating)} and was part of title-winning runs at ${formatCompetitionTitleList(firstTitles)}.`,
-            `His stint produced a ${formatRating(firstStats.rating)} average across ${mapCountLabel(firstStats.maps)} and brought silverware at ${formatCompetitionTitleList(firstTitles)}.`,
-            `He featured across ${mapCountLabel(firstStats.maps)} during the spell, averaging ${formatRating(firstStats.rating)} while helping the team come out on top at ${formatCompetitionTitleList(firstTitles)}.`,
-            `Throughout his time with the team, he played ${mapCountLabel(firstStats.maps)} at a ${formatRating(firstStats.rating)} average and contributed to victories at ${formatCompetitionTitleList(firstTitles)}.`,
-            `His run in the lineup saw him average ${formatRating(firstStats.rating)} over ${mapCountLabel(firstStats.maps)} while adding ${formatCompetitionTitleList(firstTitles)} to his list of achievements.`,
-            `Across ${mapCountLabel(firstStats.maps)} during the stint, he maintained a ${formatRating(firstStats.rating)} average and helped the team lift trophies at ${formatCompetitionTitleList(firstTitles)}.`,
-            `He ended the stint with ${mapCountLabel(firstStats.maps)} played at a ${formatRating(firstStats.rating)} average, having also won ${formatCompetitionTitleList(firstTitles)}.`,
-            `During the spell, he registered a ${formatRating(firstStats.rating)} rating across ${mapCountLabel(firstStats.maps)} and celebrated title wins at ${formatCompetitionTitleList(firstTitles)}.`,
-            `His time on the active roster saw him play ${mapCountLabel(firstStats.maps)} at a ${formatRating(firstStats.rating)} average while contributing to successes at ${formatCompetitionTitleList(firstTitles)}.`,
-            `He posted an average rating of ${formatRating(firstStats.rating)} over ${mapCountLabel(firstStats.maps)}, with the stint also yielding trophies at ${formatCompetitionTitleList(firstTitles)}.`,
-            `Across the entirety of the spell, he averaged ${formatRating(firstStats.rating)} through ${mapCountLabel(firstStats.maps)} and helped the team secure ${formatCompetitionTitleList(firstTitles)}.`,
-          ],
-          player.id + 23,
-        )
-      : pickVariant(
-          [
-            `During that stint, he played ${mapCountLabel(firstStats.maps)} and recorded an average rating of ${formatRating(firstStats.rating)}.`,
-            `Across ${mapCountLabel(firstStats.maps)} during the stint, he averaged a ${formatRating(firstStats.rating)} rating.`,
-            `His time with the team saw him play ${mapCountLabel(firstStats.maps)} at a ${formatRating(firstStats.rating)} average rating.`,
-            `Over the course of the stint, he featured in ${mapCountLabel(firstStats.maps)} and averaged ${formatRating(firstStats.rating)}.`,
-            `He recorded a ${formatRating(firstStats.rating)} average rating across ${mapCountLabel(firstStats.maps)} during his time with the team.`,
-            `Across his stint, he played ${mapCountLabel(firstStats.maps)} while maintaining a ${formatRating(firstStats.rating)} average.`,
-            `His spell with the team included ${mapCountLabel(firstStats.maps)} played at an average rating of ${formatRating(firstStats.rating)}.`,
-            `During his time in the lineup, he averaged ${formatRating(firstStats.rating)} across ${mapCountLabel(firstStats.maps)}.`,
-            `He accumulated ${mapCountLabel(firstStats.maps)} during the stint, posting a ${formatRating(firstStats.rating)} average rating.`,
-            `Over ${mapCountLabel(firstStats.maps)} with the team, he recorded an average rating of ${formatRating(firstStats.rating)}.`,
-            `His stint produced a ${formatRating(firstStats.rating)} average rating across ${mapCountLabel(firstStats.maps)}.`,
-            `He featured across ${mapCountLabel(firstStats.maps)} during the spell, averaging a ${formatRating(firstStats.rating)} rating.`,
-            `Throughout his time with the team, he played ${mapCountLabel(firstStats.maps)} and posted a ${formatRating(firstStats.rating)} average.`,
-            `His run in the lineup saw him average ${formatRating(firstStats.rating)} over ${mapCountLabel(firstStats.maps)}.`,
-            `Across ${mapCountLabel(firstStats.maps)} played during the stint, he maintained an average rating of ${formatRating(firstStats.rating)}.`,
-            `He ended the stint with ${mapCountLabel(firstStats.maps)} played and a ${formatRating(firstStats.rating)} average rating.`,
-            `During the spell, he registered a ${formatRating(firstStats.rating)} rating across ${mapCountLabel(firstStats.maps)}.`,
-            `His time on the active roster saw him play ${mapCountLabel(firstStats.maps)} at a ${formatRating(firstStats.rating)} average.`,
-            `He posted an average rating of ${formatRating(firstStats.rating)} over ${mapCountLabel(firstStats.maps)} during the stint.`,
-            `Across the entirety of the spell, he averaged ${formatRating(firstStats.rating)} through ${mapCountLabel(firstStats.maps)}.`,
-          ],
-          player.id + 23,
-        )
-    : null;
-  const majorSentence =
-    isRetirementShort && majorHistory.appearances
-      ? buildRetirementMajorSentence(player.age, majorHistory, player.id)
-      : null;
-  const isDifferentFinalSpell = Boolean(
-    finalActiveStint &&
-      firstStint &&
-      (finalActiveStint.teamId !== firstStint.teamId || finalActiveStint.id !== firstStint.id),
-  );
-  const finalDuration = finalActiveStint
-    ? formatContractDuration(finalActiveStint.startedAt, finalActiveEnd)
-    : null;
-  const wasBenchedBeforeRetirement = Boolean(
-    (currentTeam && !player.starter) || (!currentTeam && lastStint?.starter === false),
-  );
-  const finalStintSentence =
-    isDifferentFinalSpell && finalStats && finalDuration && relatedTeam
-      ? wasBenchedBeforeRetirement
-        ? pickVariant(
-            [
-              `During his final stint with ${lastTeamLabel}, he averaged a ${formatRating(finalStats.rating)} rating over ${finalDuration} before being moved to the bench.`,
-              `His last spell with ${lastTeamLabel} saw him post a ${formatRating(finalStats.rating)} average across ${finalDuration} before stepping out of the active lineup.`,
-              `Over his final active ${finalDuration} with ${lastTeamLabel}, he maintained a ${formatRating(finalStats.rating)} average before being benched.`,
-              `His closing stint with ${lastTeamLabel} lasted ${finalDuration} in the active lineup, producing a ${formatRating(finalStats.rating)} average before he moved to the bench.`,
-              `During his final run with ${lastTeamLabel}, he recorded a ${formatRating(finalStats.rating)} rating across ${finalDuration} before being shifted to the sidelines.`,
-              `He averaged ${formatRating(finalStats.rating)} throughout ${finalDuration} with ${lastTeamLabel} before losing his place in the active lineup.`,
-              `His last active period with ${lastTeamLabel} spanned ${finalDuration}, during which he averaged ${formatRating(finalStats.rating)} before being benched.`,
-              `Across ${finalDuration} in ${lastTeamLabel}'s active roster, he posted a ${formatRating(finalStats.rating)} average before moving to the bench.`,
-              `His final stint in the ${lastTeamLabel} lineup saw him average ${formatRating(finalStats.rating)} over ${finalDuration} before his benching.`,
-              `He closed out his active time with ${lastTeamLabel} with a ${formatRating(finalStats.rating)} average across ${finalDuration} before being moved to the bench.`,
-              `His last ${finalDuration} in ${lastTeamLabel}'s starting lineup yielded a ${formatRating(finalStats.rating)} average before he stepped aside.`,
-              `Over the course of his final active stint with ${lastTeamLabel}, he averaged ${formatRating(finalStats.rating)} across ${finalDuration} before transitioning to the bench.`,
-              `He spent ${finalDuration} in ${lastTeamLabel}'s active lineup while maintaining a ${formatRating(finalStats.rating)} average before being benched.`,
-              `His final active chapter with ${lastTeamLabel} stretched across ${finalDuration} and saw him average ${formatRating(finalStats.rating)} before he moved to the sidelines.`,
-              `During the last ${finalDuration} of his active ${lastTeamLabel} tenure, he recorded a ${formatRating(finalStats.rating)} average before being removed from the lineup.`,
-              `He posted a ${formatRating(finalStats.rating)} rating over ${finalDuration} with ${lastTeamLabel} before his final spell on the bench.`,
-              `His last active spell in ${lastTeamLabel} colors lasted ${finalDuration}, with a ${formatRating(finalStats.rating)} average before he was moved to the bench.`,
-              `Across his final ${finalDuration} as a starter for ${lastTeamLabel}, he maintained a ${formatRating(finalStats.rating)} average before stepping onto the bench.`,
-              `His final run in ${lastTeamLabel}'s active roster saw him register a ${formatRating(finalStats.rating)} average over ${finalDuration} before being benched.`,
-              `He averaged ${formatRating(finalStats.rating)} during his last ${finalDuration} in ${lastTeamLabel}'s lineup before finishing his tenure on the bench.`,
-            ],
-            player.id + 53,
-          )
-        : pickVariant(
-            [
-              `During his final stint with ${lastTeamLabel}, he averaged a ${formatRating(finalStats.rating)} rating over the course of ${finalDuration}.`,
-              `His last spell with ${lastTeamLabel} saw him post a ${formatRating(finalStats.rating)} average across ${finalDuration}.`,
-              `Over his final ${finalDuration} with ${lastTeamLabel}, he maintained an average rating of ${formatRating(finalStats.rating)}.`,
-              `His closing stint with ${lastTeamLabel} lasted ${finalDuration} and produced a ${formatRating(finalStats.rating)} average.`,
-              `During his final run with ${lastTeamLabel}, he recorded a ${formatRating(finalStats.rating)} rating across ${finalDuration}.`,
-              `He averaged ${formatRating(finalStats.rating)} throughout his final ${finalDuration} under the ${lastTeamLabel} banner.`,
-              `His last period with ${lastTeamLabel} spanned ${finalDuration}, during which he averaged a ${formatRating(finalStats.rating)} rating.`,
-              `Across his final ${finalDuration} with ${lastTeamLabel}, he posted an average rating of ${formatRating(finalStats.rating)}.`,
-              `His final stint in the ${lastTeamLabel} lineup saw him average ${formatRating(finalStats.rating)} over ${finalDuration}.`,
-              `He closed out his ${lastTeamLabel} career with a ${formatRating(finalStats.rating)} average across ${finalDuration}.`,
-              `His final ${finalDuration} with ${lastTeamLabel} yielded an average rating of ${formatRating(finalStats.rating)}.`,
-              `Over the course of his last stint with ${lastTeamLabel}, he averaged ${formatRating(finalStats.rating)} across ${finalDuration}.`,
-              `He spent his final ${finalDuration} with ${lastTeamLabel} while maintaining a ${formatRating(finalStats.rating)} average.`,
-              `His final chapter with ${lastTeamLabel} stretched across ${finalDuration} and saw him average ${formatRating(finalStats.rating)}.`,
-              `During the last ${finalDuration} of his ${lastTeamLabel} tenure, he recorded a ${formatRating(finalStats.rating)} average.`,
-              `He posted a ${formatRating(finalStats.rating)} rating over ${finalDuration} in what proved to be his final stint with ${lastTeamLabel}.`,
-              `His final spell in ${lastTeamLabel} colors lasted ${finalDuration}, with a ${formatRating(finalStats.rating)} average across that period.`,
-              `Across his closing ${finalDuration} with ${lastTeamLabel}, he maintained an average rating of ${formatRating(finalStats.rating)}.`,
-              `His last active stint with ${lastTeamLabel} saw him register a ${formatRating(finalStats.rating)} average over ${finalDuration}.`,
-              `He ends his career after a final ${formatDurationAsCompound(finalDuration)} spell with ${lastTeamLabel} in which he averaged ${formatRating(finalStats.rating)}.`,
-            ],
-            player.id + 53,
-          )
-      : null;
-  const careerTitlesSentence = careerTitles.length
-    ? pickVariant(
-        [
-          `${playerLink(player)} has won ${careerTitles.length} tournament${careerTitles.length === 1 ? '' : 's'} over the course of his career.`,
-          `${playerLink(player)} finishes his career with ${careerTitles.length} tournament ${careerTitles.length === 1 ? 'victory' : 'victories'}.`,
-          `${playerLink(player)} collected ${careerTitles.length} tournament title${careerTitles.length === 1 ? '' : 's'} during his playing career.`,
-          `${playerLink(player)} leaves competition with ${careerTitles.length} tournament win${careerTitles.length === 1 ? '' : 's'} to his name.`,
-          `${playerLink(player)} secured ${careerTitles.length} tournament ${careerTitles.length === 1 ? 'victory' : 'victories'} throughout his career.`,
-          `${playerLink(player)} lifted ${careerTitles.length} ${careerTitles.length === 1 ? 'trophy' : 'trophies'} during his time in professional play.`,
-          `${playerLink(player)} ends his career having won ${careerTitles.length} tournament${careerTitles.length === 1 ? '' : 's'}.`,
-          `${playerLink(player)} claimed ${careerTitles.length} tournament title${careerTitles.length === 1 ? '' : 's'} across his career.`,
-          `${playerLink(player)} amassed ${careerTitles.length} tournament ${careerTitles.length === 1 ? 'victory' : 'victories'} during his playing days.`,
-          `${playerLink(player)} retires with ${careerTitles.length} tournament win${careerTitles.length === 1 ? '' : 's'} on his record.`,
-          `${playerLink(player)} captured ${careerTitles.length} title${careerTitles.length === 1 ? '' : 's'} over the span of his career.`,
-          `${playerLink(player)}'s career included ${careerTitles.length} tournament ${careerTitles.length === 1 ? 'victory' : 'victories'}.`,
-          `${playerLink(player)} walks away with ${careerTitles.length} tournament title${careerTitles.length === 1 ? '' : 's'} to his name.`,
-          `${playerLink(player)} earned ${careerTitles.length} tournament win${careerTitles.length === 1 ? '' : 's'} throughout his professional career.`,
-          `${playerLink(player)} recorded ${careerTitles.length} tournament ${careerTitles.length === 1 ? 'victory' : 'victories'} before calling time on his career.`,
-          `${playerLink(player)} accumulated ${careerTitles.length} title${careerTitles.length === 1 ? '' : 's'} during his years in competition.`,
-          `${playerLink(player)} closes out his career with ${careerTitles.length} tournament triumph${careerTitles.length === 1 ? '' : 's'}.`,
-          `${playerLink(player)} departs the scene having won ${careerTitles.length} tournament${careerTitles.length === 1 ? '' : 's'}.`,
-          `${playerLink(player)}'s career yielded ${careerTitles.length} tournament title${careerTitles.length === 1 ? '' : 's'}.`,
-          `${playerLink(player)} retires after collecting ${careerTitles.length} tournament ${careerTitles.length === 1 ? 'victory' : 'victories'}.`,
-        ],
-        player.id + 61,
-      )
-    : null;
-  const body = includeRetirementShortCopy
-    ? [
-        immediateContext,
-        [firstCareerSentence, firstStatsSentence].filter(Boolean).join(' '),
-        majorSentence,
-        finalStintSentence,
-        careerTitlesSentence,
-      ]
-        .filter(Boolean)
-        .join('\n\n')
-    : '';
+  const headline = retirementHeadline(player.name, player.id);
+  const summary = retirementSummary(player.name, player.id);
+  const retirementContent = await buildRetirementStoryContent({
+    player,
+    relatedTeam,
+    publishedAt,
+    majorHistory,
+    careerMvps,
+    top20History,
+  });
+  const body = isRetirementShort ? retirementContent.shortBody : retirementContent.body;
   const [item] = await createDrafts([
     {
       type,
@@ -6881,6 +7152,7 @@ export async function createNpcRetirementItem(args: { playerId: number; publishe
         teamIds: relatedTeam ? [relatedTeam.id] : [],
         flagCode: toFlagCode(player.country?.code),
         welcomeGraphic: thankYouGraphic,
+        retirementCareerHistory: isRetirementShort ? undefined : retirementContent.careerHistory,
         relatedPlayers: [toRelatedPlayer(player)].filter(Boolean),
         relatedTeams: [toRelatedTeam(relatedTeam)].filter(Boolean),
       },
