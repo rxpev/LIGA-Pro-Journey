@@ -10065,30 +10065,16 @@ export async function sendUserAward(
     return Promise.resolve();
   }
 
-  // figure out the type of e-mail to send
   const locale = getLocale(profile);
-  let email: (typeof locale.templates)[keyof typeof locale.templates];
-
-  switch (award.type) {
-    case Constants.AwardType.CHAMPION:
-      email = locale.templates.AwardTypeChampion;
-      break;
-    case Constants.AwardType.PROMOTION:
-      email = locale.templates.AwardTypePromotion;
-      break;
-    case Constants.AwardType.QUALIFY:
-      email = locale.templates.AwardTypeQualify;
-      break;
-    default:
-      Engine.Runtime.Instance.log.warn('Award type %s not implemented.', award.type);
-      break;
-  }
-
   // run the actions (email, confetti, etc)
   return Promise.all(
     award.action.map((action) => {
       switch (action) {
-        case Constants.AwardAction.EMAIL:
+        case Constants.AwardAction.EMAIL: {
+          const email =
+            award.type === Constants.AwardType.PROMOTION
+              ? locale.templates.AwardTypePromotion
+              : locale.templates.AwardTypeQualify;
           return sendEmail(
             Sqrl.render(email.SUBJECT, { profile }),
             Sqrl.render(email.CONTENT, {
@@ -10098,6 +10084,7 @@ export async function sendUserAward(
             profile.team.personas[0],
             profile.date,
           );
+        }
         case Constants.AwardAction.CONFETTI:
           WindowManager.get(Constants.WindowIdentifier.Main).webContents?.send(
             Constants.IPCRoute.CONFETTI_START,

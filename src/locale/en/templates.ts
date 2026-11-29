@@ -10,18 +10,6 @@
  */
 
 /** @enum */
-export enum AwardTypeChampion {
-  SUBJECT = 'Congratulations {{it.profile.team.name}}!',
-  CONTENT = `
-  Hi, {{it.profile.player.name}}!
-
-  Congrats on winning the **{{it.competition}}**!
-
-  Keep up the good work!
-  `,
-}
-
-/** @enum */
 export enum AwardTypePromotion {
   SUBJECT = 'Moving on up!',
   CONTENT = `

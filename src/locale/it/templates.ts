@@ -88,18 +88,6 @@ We respect your decision and wish you the best of luck in your future endeavors.
 }
 
 /** @enum */
-export enum AwardTypeChampion {
-  SUBJECT = 'Congratulazioni {{it.profile.team.name}}!',
-  CONTENT = `
-  Ciao, {{it.profile.player.name}}!
-
-  Complimenti per aver vinto **{{it.competition}}**!
-
-  Continua così!
-  `,
-}
-
-/** @enum */
 export enum AwardTypePromotion {
   SUBJECT = 'Siamo promossi!',
   CONTENT = `
