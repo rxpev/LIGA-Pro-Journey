@@ -2067,7 +2067,7 @@ async function getRankedTeamsByFederation(
   });
 }
 
-async function getMajorDirectInvitePool(
+export async function getMajorDirectInvitePool(
   federationSlug: Constants.FederationSlug,
   firstQualifierTier: Constants.TierSlug,
   count: number,

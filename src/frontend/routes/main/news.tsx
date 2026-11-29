@@ -107,6 +107,7 @@ type MvpGraphic = {
   tournamentLogo?: string | null;
 };
 type NewsPayload = Record<string, unknown> & {
+  centeredArticleContent?: boolean;
   competitionId?: number | null;
   competitionLogo?: string | null;
   flagCode?: string | null;
@@ -116,6 +117,7 @@ type NewsPayload = Record<string, unknown> & {
   matchId?: number | null;
   qualifiedTeams?: RelatedTeam[] & Array<{ flagCode?: string | null }>;
   ranking?: TopPlayerRankingEntry[];
+  rmrTeamLists?: boolean;
   relatedPlayers?: RelatedPlayer[];
   relatedTeams?: RelatedTeam[];
   retirementCareerHistory?: RetirementCareerHistoryRow[];
@@ -1440,7 +1442,13 @@ function NewsBody(props: { body: string; headline: string; item?: NewsItem }) {
 
           if (allFlagLines) {
             return (
-              <ul key={`${index}__flag_list`} className="space-y-0">
+              <ul
+                key={`${index}__flag_list`}
+                className={cx(
+                  'space-y-0',
+                  payload.rmrTeamLists === true && 'grid grid-cols-2 gap-x-8 gap-y-0 sm:gap-x-12',
+                )}
+              >
                 {blockLines.map((line) => {
                   const flagLine = line.match(/^- :flag_([a-z0-9_]+):\s+(.+)$/i);
 
@@ -1494,6 +1502,20 @@ function NewsBody(props: { body: string; headline: string; item?: NewsItem }) {
                   {normalizeBodyMarkdown(placementFlagLine[3])}
                 </ReactMarkdown>
               </p>
+            );
+          }
+
+          const rmrClosing = block.match(/^::rmr-closing\{([\s\S]+)\}$/);
+          if (rmrClosing) {
+            return (
+              <div key={`${index}__rmr_closing`} className="mt-7">
+                <ReactMarkdown
+                  components={blockMarkdownComponents}
+                  transformLinkUri={preserveMarkdownUri}
+                >
+                  {normalizeBodyMarkdown(rmrClosing[1])}
+                </ReactMarkdown>
+              </div>
             );
           }
 
@@ -1788,9 +1810,14 @@ export default function () {
     (typeof selectedPayload.competitionLogo === 'string' ? selectedPayload.competitionLogo : null);
   const selectedHasTopPlayerRanking =
     Array.isArray(selectedPayload.ranking) && selectedPayload.ranking.length > 0;
+  const selectedHasCenteredArticleContent = selectedPayload.centeredArticleContent === true;
   const selectedWelcomeBody = React.useMemo(
     () => (selectedWelcomeGraphic && selected ? splitOpeningBlock(selected.body) : null),
     [selected?.body, selectedWelcomeGraphic],
+  );
+  const selectedCenteredBody = React.useMemo(
+    () => (selectedHasCenteredArticleContent && selected ? splitOpeningBlock(selected.body) : null),
+    [selected?.body, selectedHasCenteredArticleContent],
   );
 
   React.useEffect(() => {
@@ -1971,6 +1998,36 @@ export default function () {
                     {selectedWelcomeBody?.remainingBody && (
                       <NewsBody
                         body={selectedWelcomeBody.remainingBody}
+                        headline={selected.headline}
+                        item={selected}
+                      />
+                    )}
+                    <RetirementCareerHistory item={selected} />
+                    <MatchPanel item={selected} />
+                  </div>
+                </div>
+              ) : selectedHasCenteredArticleContent ? (
+                <div className="px-7 py-6">
+                  <div className="mx-auto max-w-3xl">
+                    {selectedCenteredBody?.openingBlock && (
+                      <div className="mb-6">
+                        <NewsBody
+                          body={selectedCenteredBody.openingBlock}
+                          headline={selected.headline}
+                          item={selected}
+                        />
+                      </div>
+                    )}
+                    <figure className="border-base-content/10 bg-base-100 mb-6 overflow-hidden border">
+                      <img
+                        src={selected.image || undefined}
+                        alt=""
+                        className="block h-auto w-full"
+                      />
+                    </figure>
+                    {selectedCenteredBody?.remainingBody && (
+                      <NewsBody
+                        body={selectedCenteredBody.remainingBody}
                         headline={selected.headline}
                         item={selected}
                       />

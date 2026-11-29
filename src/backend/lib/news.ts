@@ -5,6 +5,7 @@ import DatabaseClient from './database-client';
 import { findCompetitionMvps, getCompetitionMvpStageCompetitionIds } from './competition-mvps';
 import { getThankYouGraphic, getWelcomeGraphic } from './news-welcome-graphics';
 import { CIS_COUNTRY_CODES } from './npc-transfer-identity';
+import { getMajorDirectInvitePool } from './autofill';
 
 const PROTOTYPE_EVENT_PREFIX = 'prototype-news';
 const AUTO_EVENT_PREFIX = 'auto-news';
@@ -1137,7 +1138,10 @@ type CompetitionLinkTarget = {
 function competitionLink(competition: CompetitionLinkTarget, label?: string) {
   const name = label || getCompetitionNewsName(competition, { trophy: true });
 
-  return competition.id && competition.federationId && competition.season && competition.tier.id
+  return competition.id &&
+    competition.federationId &&
+    competition.season != null &&
+    competition.tier.id
     ? `[**${escapeMarkdownLinkText(name)}**](/competitions?competitionId=${competition.id}&federationId=${competition.federationId}&season=${competition.season}&tierId=${competition.tier.id})`
     : `**${name}**`;
 }
@@ -4642,6 +4646,247 @@ async function buildQualifierDraft(
   };
 }
 
+const RMR_OPEN_QUALIFIER_SLUGS = [
+  Constants.TierSlug.MAJOR_EUROPE_OPEN_QUALIFIER_1,
+  Constants.TierSlug.MAJOR_EUROPE_OPEN_QUALIFIER_2,
+  Constants.TierSlug.MAJOR_EUROPE_OPEN_QUALIFIER_3,
+  Constants.TierSlug.MAJOR_EUROPE_OPEN_QUALIFIER_4,
+  Constants.TierSlug.MAJOR_AMERICAS_OPEN_QUALIFIER_1,
+  Constants.TierSlug.MAJOR_AMERICAS_OPEN_QUALIFIER_2,
+  Constants.TierSlug.MAJOR_ASIA_OPEN_QUALIFIER_1,
+  Constants.TierSlug.MAJOR_ASIA_OPEN_QUALIFIER_2,
+  Constants.TierSlug.MAJOR_CHINA_OPEN_QUALIFIER_1,
+  Constants.TierSlug.MAJOR_CHINA_OPEN_QUALIFIER_2,
+  Constants.TierSlug.MAJOR_OCE_OPEN_QUALIFIER_1,
+  Constants.TierSlug.MAJOR_OCE_OPEN_QUALIFIER_2,
+] as const;
+
+const RMR_TIER_SLUGS = [
+  Constants.TierSlug.MAJOR_EUROPE_RMR_A,
+  Constants.TierSlug.MAJOR_EUROPE_RMR_B,
+  Constants.TierSlug.MAJOR_AMERICAS_RMR,
+  Constants.TierSlug.MAJOR_ASIA_RMR,
+] as const;
+
+async function buildRmrOpenQualifiersConcludedDraft(
+  season: number,
+  publishedAt: Date,
+): Promise<NewsDraft | null> {
+  const competitions = await DatabaseClient.prisma.competition.findMany({
+    include: {
+      competitors: {
+        include: {
+          team: { include: { country: true } },
+        },
+      },
+      federation: true,
+      tier: { include: { league: true } },
+    },
+    where: {
+      season,
+      tier: {
+        slug: {
+          in: [
+            ...RMR_OPEN_QUALIFIER_SLUGS,
+            ...RMR_TIER_SLUGS,
+            Constants.TierSlug.MAJOR_CHALLENGERS_STAGE,
+          ],
+        },
+      },
+    },
+  });
+  const bySlug = new Map(competitions.map((competition) => [competition.tier.slug, competition]));
+  const qualifiers = RMR_OPEN_QUALIFIER_SLUGS.map((slug) => bySlug.get(slug));
+
+  if (
+    qualifiers.some(
+      (competition) => !competition || competition.status !== Constants.CompetitionStatus.COMPLETED,
+    )
+  ) {
+    return null;
+  }
+
+  const qualifiedTeams = (slug: (typeof RMR_OPEN_QUALIFIER_SLUGS)[number]) => {
+    const competition = bySlug.get(slug);
+    const advancementEnd = Util.getMajorOpenQualifierAdvancementEnd(slug);
+
+    return (competition?.competitors || [])
+      .filter(
+        (competitor) =>
+          competitor.team &&
+          (competitor.position || 0) > 0 &&
+          competitor.position! <= advancementEnd,
+      )
+      .sort((a, b) => (a.position || 0) - (b.position || 0))
+      .map((competitor) => competitor.team!);
+  };
+  const teamLine = (team: ReturnType<typeof qualifiedTeams>[number]) =>
+    `- :flag_${toFlagCode(team.country?.code) || 'other'}: ${teamLink(team)}`;
+  const qualifierSection = (label: string, slug: (typeof RMR_OPEN_QUALIFIER_SLUGS)[number]) => [
+    '',
+    `**${label}:**`,
+    '',
+    ...qualifiedTeams(slug).map(teamLine),
+  ];
+  const europeQualifierSlugs = RMR_OPEN_QUALIFIER_SLUGS.slice(0, 4);
+  const americasQualifierSlugs = RMR_OPEN_QUALIFIER_SLUGS.slice(4, 6);
+  const europeQualified = europeQualifierSlugs.flatMap(qualifiedTeams);
+  const americasQualified = americasQualifierSlugs.flatMap(qualifiedTeams);
+  const [europeInvitePool, americasInvitePool] = await Promise.all([
+    getMajorDirectInvitePool(
+      Constants.FederationSlug.ESPORTS_EUROPA,
+      Constants.TierSlug.MAJOR_EUROPE_OPEN_QUALIFIER_1,
+      16,
+    ),
+    getMajorDirectInvitePool(
+      Constants.FederationSlug.ESPORTS_AMERICAS,
+      Constants.TierSlug.MAJOR_AMERICAS_OPEN_QUALIFIER_1,
+      8,
+    ),
+  ]);
+  const inviteIds = [...europeInvitePool, ...americasInvitePool].map((team) => team.id);
+  const inviteTeams = await DatabaseClient.prisma.team.findMany({
+    include: { country: true },
+    where: { id: { in: inviteIds } },
+  });
+  const invitesById = new Map(inviteTeams.map((team) => [team.id, team]));
+  const europeInvited = europeInvitePool.flatMap((team) => {
+    const hydrated = invitesById.get(team.id);
+    return hydrated ? [hydrated] : [];
+  });
+  const americasInvited = americasInvitePool.flatMap((team) => {
+    const hydrated = invitesById.get(team.id);
+    return hydrated ? [hydrated] : [];
+  });
+
+  if (europeInvited.length !== 16 || americasInvited.length !== 8) return null;
+
+  const majorReference = bySlug.get(Constants.TierSlug.MAJOR_CHALLENGERS_STAGE);
+  const europeRmrA = bySlug.get(Constants.TierSlug.MAJOR_EUROPE_RMR_A);
+  const europeRmrB = bySlug.get(Constants.TierSlug.MAJOR_EUROPE_RMR_B);
+  const americasRmr = bySlug.get(Constants.TierSlug.MAJOR_AMERICAS_RMR);
+  const asiaRmr = bySlug.get(Constants.TierSlug.MAJOR_ASIA_RMR);
+  if (!majorReference || !europeRmrA || !europeRmrB || !americasRmr || !asiaRmr) return null;
+
+  const majorName = [
+    Util.getMajorEventDisplayName(majorReference.location, majorReference.organizer),
+    2025 + season,
+  ]
+    .filter(Boolean)
+    .join(' ');
+  const majorLink = competitionLink(majorReference, majorName);
+  const europeRmrLinks = `${competitionLink(europeRmrA, 'Europe RMR A')} and ${competitionLink(europeRmrB, 'Europe RMR B')}`;
+  const americasRmrLink = competitionLink(americasRmr, 'Americas RMR');
+  const asiaRmrLink = competitionLink(asiaRmr, 'Asia RMR');
+  const allTeams = [
+    ...europeInvited,
+    ...europeQualified,
+    ...americasInvited,
+    ...americasQualified,
+    ...RMR_OPEN_QUALIFIER_SLUGS.slice(6).flatMap(qualifiedTeams),
+  ];
+
+  return {
+    type: 'ARTICLE',
+    topic: 'COMPETITIONS',
+    headline: pickVariant(
+      [
+        'RMR team lists finalized',
+        'RMR open qualifiers conclude',
+        'All RMR participants confirmed',
+        'RMR fields locked in',
+        'RMR team lists complete',
+        'RMR open qualifiers come to a close',
+        '32 teams advance to RMRs',
+        'Regional RMR lineups confirmed',
+        'RMR qualification fields set',
+        'RMR participants determined',
+      ],
+      season,
+    ),
+    summary: 'The final participants of the regional RMR tournaments have been determined.',
+    body: [
+      `The open qualification process for the upcoming ${majorLink} has come to a close, with 32 teams securing their participation in their respective Regional Major Ranking tournaments.`,
+      '',
+      'Across Europe, the Americas, Asia, China and Oceania, a total of 12 open qualifiers were held to determine the remaining participants of the regional RMR tournaments.',
+      '',
+      `The qualified sides in Europe and the Americas will join those who had previously received direct invitations, while the ${asiaRmrLink} field has been determined entirely through open qualification.`,
+      '',
+      `## ${europeRmrLinks}`,
+      '',
+      'The European qualification process consisted of four open qualifiers, with four teams advancing from each iteration.',
+      '',
+      `A total of 16 teams secured their participation through the open qualification stage, joining the previously invited sides in ${europeRmrLinks}.`,
+      '',
+      `The team lists for ${europeRmrLinks} are as follows:`,
+      '',
+      '**Invited teams:**',
+      '',
+      ...europeInvited.map(teamLine),
+      ...qualifierSection('Open Qualifier #1', Constants.TierSlug.MAJOR_EUROPE_OPEN_QUALIFIER_1),
+      ...qualifierSection('Open Qualifier #2', Constants.TierSlug.MAJOR_EUROPE_OPEN_QUALIFIER_2),
+      ...qualifierSection('Open Qualifier #3', Constants.TierSlug.MAJOR_EUROPE_OPEN_QUALIFIER_3),
+      ...qualifierSection('Open Qualifier #4', Constants.TierSlug.MAJOR_EUROPE_OPEN_QUALIFIER_4),
+      '',
+      `## ${americasRmrLink}`,
+      '',
+      `In the Americas, eight teams earned their spots at the ${americasRmrLink} through two separate open qualifiers, each offering four qualification berths.`,
+      '',
+      'The qualified sides will join the directly invited teams in their bid to secure a spot at the upcoming Major.',
+      '',
+      `The team list for the ${americasRmrLink} is as follows:`,
+      '',
+      '**Invited teams:**',
+      '',
+      ...americasInvited.map(teamLine),
+      ...qualifierSection('Open Qualifier #1', Constants.TierSlug.MAJOR_AMERICAS_OPEN_QUALIFIER_1),
+      ...qualifierSection('Open Qualifier #2', Constants.TierSlug.MAJOR_AMERICAS_OPEN_QUALIFIER_2),
+      '',
+      `## ${asiaRmrLink}`,
+      '',
+      `The qualification process for the ${asiaRmrLink} was divided into three subregions, with two open qualifiers taking place across each of Asia, China and Oceania.`,
+      '',
+      'Four teams secured their participation through the Asian open qualifiers, while the Chinese and Oceanic qualifiers produced two participants each.',
+      '',
+      `Unlike the European and American RMRs, the ${asiaRmrLink} features no directly invited teams, with all eight participants having earned their spots through the open qualification stage.`,
+      '',
+      `The team list for the ${asiaRmrLink} is as follows:`,
+      ...qualifierSection('Asia Open Qualifier #1', Constants.TierSlug.MAJOR_ASIA_OPEN_QUALIFIER_1),
+      ...qualifierSection('Asia Open Qualifier #2', Constants.TierSlug.MAJOR_ASIA_OPEN_QUALIFIER_2),
+      ...qualifierSection(
+        'China Open Qualifier #1',
+        Constants.TierSlug.MAJOR_CHINA_OPEN_QUALIFIER_1,
+      ),
+      ...qualifierSection(
+        'China Open Qualifier #2',
+        Constants.TierSlug.MAJOR_CHINA_OPEN_QUALIFIER_2,
+      ),
+      ...qualifierSection(
+        'Oceania Open Qualifier #1',
+        Constants.TierSlug.MAJOR_OCE_OPEN_QUALIFIER_1,
+      ),
+      ...qualifierSection(
+        'Oceania Open Qualifier #2',
+        Constants.TierSlug.MAJOR_OCE_OPEN_QUALIFIER_2,
+      ),
+      '',
+      `::rmr-closing{With the team lists for ${europeRmrLinks}, the ${americasRmrLink}, and the ${asiaRmrLink} now finalized, the Major qualification cycle moves into its final stage, where the participating sides will compete for a spot at the ${majorLink}.}`,
+    ].join('\n'),
+    image: 'resources://news/competitions/rmr-article.png',
+    priority: 90,
+    eventKey: `${AUTO_EVENT_PREFIX}:rmr-open-qualifiers-concluded:${season}`,
+    payload: {
+      centeredArticleContent: true,
+      competitionId: majorReference.id,
+      flagCode: 'other',
+      rmrTeamLists: true,
+      teamIds: allTeams.map((team) => team.id),
+      relatedTeams: uniqueRelatedEntities(allTeams.map((team) => toRelatedTeam(team))),
+    },
+    publishedAt,
+  };
+}
+
 function buildEseaMainEuropeWinnerDraft(match: MatchSeed, publishedAt: Date): NewsDraft | null {
   const competition = match.competition;
 
@@ -7227,11 +7472,19 @@ export async function generateAutomaticItems(date?: Date) {
   const eseaMainWinnerDrafts = completedMatches
     .map((match) => buildEseaMainEuropeWinnerDraft(match, publishedAt))
     .filter(Boolean) as NewsDraft[];
+  const rmrOpenQualifiersConcludedDraft = await buildRmrOpenQualifiersConcludedDraft(
+    profile.season || 0,
+    publishedAt,
+  );
 
   return createDrafts(
-    [...transferDrafts, ...mvpDrafts, ...eseaMainWinnerDrafts, topPlayersOfYearDraft].filter(
-      Boolean,
-    ),
+    [
+      ...transferDrafts,
+      ...mvpDrafts,
+      ...eseaMainWinnerDrafts,
+      topPlayersOfYearDraft,
+      rmrOpenQualifiersConcludedDraft,
+    ].filter(Boolean),
   );
 }
 
