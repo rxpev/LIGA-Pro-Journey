@@ -17,10 +17,17 @@ import {
   FaRegEnvelope,
 } from 'react-icons/fa';
 import { Constants, Eagers, Util } from '@liga/shared';
-import { cx } from '@liga/frontend/lib';
+import { cx, getTeamHue } from '@liga/frontend/lib';
 import { AppStateContext, AppStateProvider } from '@liga/frontend/redux';
 import { useAudio, useLoopingAudio, useTheme, useTranslation } from '@liga/frontend/hooks';
-import { AnimatedOutlet, Confetti, Image, JoinedTeamReveal } from '@liga/frontend/components';
+import {
+  AnimatedOutlet,
+  Confetti,
+  Image,
+  JoinedTeamReveal,
+  TournamentReveal,
+  type TournamentRevealData,
+} from '@liga/frontend/components';
 import awperIcon from '@liga/frontend/assets/awper.png';
 import riflerIcon from '@liga/frontend/assets/rifler.png';
 import iglIcon from '@liga/frontend/assets/igl.png';
@@ -208,10 +215,16 @@ function ToastEmail(
 ) {
   const teammateAvatar = props.email.from.role?.match(/\[avatar:([^\]]+)\]/)?.[1];
   const playerId = Number(props.email.from.role?.match(/\[player:(\d+)\]/)?.[1]);
-  const fallbackAvatar = teammateAvatar
-    ? decodeURIComponent(teammateAvatar)
-    : `resources://coaches/${props.email.from.name === 'T.c' ? 'tc' : props.email.from.name}.png`;
+  const isTeamSender = props.email.from.role === 'Management Board';
+  const teamName = props.email.from.team?.name;
+  const fallbackAvatar = isTeamSender
+    ? props.email.from.team?.blazon || 'resources://blazonry/noteam.svg'
+    : teammateAvatar
+      ? decodeURIComponent(teammateAvatar)
+      : `resources://coaches/${props.email.from.name === 'T.c' ? 'tc' : props.email.from.name}.png`;
   const [avatar, setAvatar] = React.useState(fallbackAvatar);
+  const teamHue = teamName ? getTeamHue(teamName) : 0;
+  const complementaryTeamHue = (teamHue + 180) % 360;
 
   React.useEffect(() => {
     if (!Number.isInteger(playerId) || teammateAvatar) return;
@@ -227,9 +240,20 @@ function ToastEmail(
         <img
           src={avatar}
           alt=""
+          style={
+            isTeamSender && teamName
+              ? {
+                  background: `linear-gradient(135deg, hsl(${teamHue} 55% 25%) 0%, hsl(${complementaryTeamHue} 45% 12%) 100%)`,
+                  boxShadow: `inset 0 0 0 1px hsl(${teamHue} 65% 58% / 0.35)`,
+                  padding: '0.35rem',
+                }
+              : undefined
+          }
           onError={(event) => {
             event.currentTarget.onerror = null;
-            event.currentTarget.src = 'resources://avatars/empty.png';
+            event.currentTarget.src = isTeamSender
+              ? 'resources://blazonry/noteam.svg'
+              : 'resources://avatars/empty.png';
           }}
         />
       </figure>
@@ -239,7 +263,7 @@ function ToastEmail(
         <span />
       </span>
       <p className="new-message-toast__copy">
-        <strong>New message</strong>
+        <strong>New Message</strong>
         <small>from {props.email.from.name}</small>
       </p>
       <FaChevronRight className="new-message-toast__chevron" aria-hidden="true" />
@@ -270,6 +294,7 @@ function Root() {
     teamBlazon?: string | null;
     series: number;
   } | null>(null);
+  const [tournamentReveal, setTournamentReveal] = React.useState<TournamentRevealData | null>(null);
 
   React.useEffect(() => {
     const showTrialReveal = (event: Event) => {
@@ -419,7 +444,7 @@ function Root() {
           ),
           {
             id: 'latest-email-notification',
-            duration: Infinity,
+            duration: 7000,
           },
         );
       }
@@ -457,7 +482,9 @@ function Root() {
           return dispatch(play(payload));
         }
 
-        if (payload?.target && !payload.inAppModal) {
+        if (payload?.target === '/tournament-reveal') {
+          setTournamentReveal(payload.payload as TournamentRevealData);
+        } else if (payload?.target && !payload.inAppModal) {
           navigate(payload.target, { state: payload.payload });
         }
       },
@@ -536,6 +563,20 @@ function Root() {
 
   return (
     <React.StrictMode>
+      {tournamentReveal && (
+        <TournamentReveal
+          {...tournamentReveal}
+          className="fixed inset-0 z-[310]"
+          onComplete={() => {
+            const matchId = tournamentReveal.postgameMatchId;
+            setTournamentReveal(null);
+            api.window.send<ModalRequest>(Constants.WindowIdentifier.Modal, {
+              target: '/postgame',
+              payload: matchId,
+            });
+          }}
+        />
+      )}
       {trialReveal && (
         <JoinedTeamReveal
           className="fixed inset-0 z-[300]"

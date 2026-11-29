@@ -365,11 +365,7 @@ function getProjectedStageStartDate(
   const year = tournamentStartDate
     ? new Date(tournamentStartDate).getFullYear()
     : new Date(Constants.NewSaveSeasonStartDate).getFullYear();
-  const dates = getStageDatesForYear(
-    competition.federation.slug,
-    competition.tier.slug,
-    year,
-  );
+  const dates = getStageDatesForYear(competition.federation.slug, competition.tier.slug, year);
 
   return dates?.start ?? null;
 }
@@ -1557,10 +1553,7 @@ export default function () {
   }, [competition, iemEventCompetitions, isIemEvent, prizePool]);
   const displayedPrizePoolCards = isIemEvent ? iemPrizePoolCards : prizePoolCards;
   React.useEffect(() => {
-    const prizePoolCompetitors = [
-      ...displayedPrizePoolCards,
-      ...displayedMajorPrizePoolCards,
-    ];
+    const prizePoolCompetitors = [...displayedPrizePoolCards, ...displayedMajorPrizePoolCards];
     const competitors = Array.from(
       new Set(
         prizePoolCompetitors.flatMap((card) =>
@@ -1874,7 +1867,8 @@ export default function () {
         const positioned = positionedCompetitors.find((competitor) => {
           if (claimedPlayoffCompetitorIds.has(competitor.id)) return false;
 
-          const placement = playoffPlacementByCompetitorId.get(competitor.id) ?? competitor.position;
+          const placement =
+            playoffPlacementByCompetitorId.get(competitor.id) ?? competitor.position;
           return placement >= start && placement <= end;
         });
 
@@ -1952,7 +1946,10 @@ export default function () {
           a.position - b.position;
 
         const groupPlacementCards = [3, 4].flatMap((groupPlacement) => {
-          const [start, end] = groupPlacement === 3 ? [5, 6] : [7, 8];
+          const [start, end] = Util.getCombinedEventPlacementRange({
+            tierSlug,
+            groupPosition: groupPlacement,
+          })!;
 
           return groupKeys.map((groupKey) => ({
             competitor:
@@ -1978,7 +1975,10 @@ export default function () {
           a.position - b.position;
 
         const relegationCards = [3, 4].flatMap((groupPlacement) => {
-          const [start, end] = groupPlacement === 3 ? [17, 24] : [25, 32];
+          const [start, end] = Util.getCombinedEventPlacementRange({
+            tierSlug,
+            groupPosition: groupPlacement,
+          })!;
 
           return groupKeys.map((groupKey) => {
             const competitor = hasEseaPlayoffsStarted
@@ -2009,20 +2009,21 @@ export default function () {
             a.position - b.position,
         );
 
-      const terminalSwissPlacementCards = [
-        { losses: 3, start: 9, end: 11, wins: 2 },
-        { losses: 3, start: 12, end: 14, wins: 1 },
-        { losses: 3, start: 15, end: 16, wins: 0 },
-      ].flatMap(({ end, losses, start, wins }) =>
-        swissCompetitors
+      const terminalSwissPlacementCards = [2, 1, 0].flatMap((wins) => {
+        const losses = 3;
+        const range = Util.getCombinedEventPlacementRange({ tierSlug, wins, losses });
+        if (!range) return [];
+        const [start, end] = range;
+
+        return swissCompetitors
           .filter((competitor) => competitor.win === wins && competitor.loss === losses)
           .map((competitor) => ({
             competitor:
               competition.status === Constants.CompetitionStatus.COMPLETED ? competitor : undefined,
             detail: '',
             label: getPlacementLabel(start, end),
-          })),
-      );
+          }));
+      });
 
       return [...playoffCards, ...terminalSwissPlacementCards];
     }
@@ -2057,7 +2058,8 @@ export default function () {
         const positionedCompetitor = playoffCompetitors.find((competitor) => {
           if (claimedPlayoffCompetitorIds.has(competitor.id)) return false;
 
-          const placement = playoffPlacementByCompetitorId.get(competitor.id) ?? competitor.position;
+          const placement =
+            playoffPlacementByCompetitorId.get(competitor.id) ?? competitor.position;
           return placement >= start && placement <= end;
         });
 
@@ -2171,9 +2173,7 @@ export default function () {
                 placement <= relegationZone[1];
 
               return {
-                competitor: hasEseaPlayoffsStarted
-                  ? nonPlayoffLeagueCompetitors[index]
-                  : undefined,
+                competitor: hasEseaPlayoffsStarted ? nonPlayoffLeagueCompetitors[index] : undefined,
                 detail: isRelegated ? 'Relegation' : '',
                 label: getPlacementLabel(placement, placement),
               };
@@ -3393,11 +3393,17 @@ export default function () {
                               className="link-hover inline-flex max-w-full items-center justify-center gap-1.5 truncate text-xs font-bold"
                               title={competitor.team.name}
                             >
-                              {getPrizePoolCountryCode(competitor, prizePoolLineupsByCompetitor) && (
+                              {getPrizePoolCountryCode(
+                                competitor,
+                                prizePoolLineupsByCompetitor,
+                              ) && (
                                 <span
                                   className={cx(
                                     'fp shrink-0',
-                                    getPrizePoolCountryCode(competitor, prizePoolLineupsByCompetitor),
+                                    getPrizePoolCountryCode(
+                                      competitor,
+                                      prizePoolLineupsByCompetitor,
+                                    ),
                                   )}
                                 />
                               )}
@@ -3444,11 +3450,17 @@ export default function () {
                                 className="link-hover inline-flex max-w-full items-center justify-center gap-1.5 truncate text-xs font-bold"
                                 title={competitor.team.name}
                               >
-                                {getPrizePoolCountryCode(competitor, prizePoolLineupsByCompetitor) && (
+                                {getPrizePoolCountryCode(
+                                  competitor,
+                                  prizePoolLineupsByCompetitor,
+                                ) && (
                                   <span
                                     className={cx(
                                       'fp shrink-0',
-                                      getPrizePoolCountryCode(competitor, prizePoolLineupsByCompetitor),
+                                      getPrizePoolCountryCode(
+                                        competitor,
+                                        prizePoolLineupsByCompetitor,
+                                      ),
                                     )}
                                   />
                                 )}

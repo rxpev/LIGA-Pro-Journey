@@ -11,6 +11,39 @@ import { differenceBy, merge, set } from 'lodash';
 import * as Constants from './constants';
 
 /**
+ * Converts a terminal stage standing into the placement range used by the
+ * combined event standings. Group-stage competitions persist a position inside
+ * the group, while the competition overview presents the position across every
+ * group and the linked playoffs.
+ */
+export function getCombinedEventPlacementRange(params: {
+  tierSlug: Constants.TierSlug;
+  groupPosition?: number | null;
+  wins?: number | null;
+  losses?: number | null;
+}): [number, number] | null {
+  const { groupPosition, losses, tierSlug, wins } = params;
+
+  if (tierSlug === Constants.TierSlug.CCT_SERIES && losses === 3) {
+    if (wins === 2) return [9, 11];
+    if (wins === 1) return [12, 14];
+    if (wins === 0) return [15, 16];
+  }
+
+  if ([Constants.TierSlug.CCT_OCE_SERIES, Constants.TierSlug.ESL_CHALLENGER].includes(tierSlug)) {
+    if (groupPosition === 3) return [5, 6];
+    if (groupPosition === 4) return [7, 8];
+  }
+
+  if (tierSlug === Constants.TierSlug.LEAGUE_PRO) {
+    if (groupPosition === 3) return [17, 24];
+    if (groupPosition === 4) return [25, 32];
+  }
+
+  return null;
+}
+
+/**
  * Computes a compact HLTV-style player rating from scoreboard stats.
  *
  * Assists count as a small kill impact, strong positive games are compressed

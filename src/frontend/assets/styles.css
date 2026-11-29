@@ -608,6 +608,28 @@
   animation: joined-team-loader-spin 900ms linear infinite;
 }
 
+.tournament-reveal-background {
+  animation: joined-team-background-in 1.25s cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+.tournament-reveal-kicker,
+.tournament-reveal-title,
+.tournament-reveal-thumbnail,
+.tournament-reveal-date,
+.tournament-reveal-continue {
+  font-family: 'STAATLICHES', sans-serif;
+  animation: joined-team-reveal 700ms cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+.tournament-reveal-crest {
+  animation: joined-team-crest-in 900ms cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+.tournament-reveal-exiting {
+  pointer-events: none;
+  animation: joined-team-exit 700ms cubic-bezier(0.4, 0, 1, 1) both;
+}
+
 @media (prefers-reduced-motion: reduce) {
   .in-app-modal,
   .in-app-modal > .modal-box,
@@ -630,6 +652,21 @@
   .joined-team-loader {
     animation-duration: 1ms;
     animation-delay: 0ms;
+  }
+
+  .tournament-reveal-background,
+  .tournament-reveal-kicker,
+  .tournament-reveal-title,
+  .tournament-reveal-thumbnail,
+  .tournament-reveal-crest,
+  .tournament-reveal-date,
+  .tournament-reveal-continue {
+    animation-duration: 1ms;
+    animation-delay: 0ms;
+  }
+
+  .tournament-reveal-exiting {
+    animation-duration: 120ms;
   }
 
   .joined-team-interstitial-exiting {
@@ -1054,11 +1091,11 @@ meter::-webkit-meter-bar {
   width: min(29rem, calc(100vw - 2rem));
   max-width: none;
   padding: 0;
-  border: 1px solid rgb(53 150 158 / 72%);
-  border-left: 0.24rem solid #ff6424;
+  border: 1px solid rgb(114 166 210 / 42%);
+  border-left: 0.24rem solid #ff5e13;
   border-radius: 0.7rem;
-  color: var(--color-base-content);
-  background: linear-gradient(105deg, rgb(13 47 55 / 98%), rgb(7 35 43 / 98%));
+  color: #d8e8f5;
+  background: linear-gradient(105deg, rgb(10 25 33 / 98%), rgb(5 12 16 / 98%));
   box-shadow: 0 0.65rem 1.6rem rgb(0 0 0 / 38%);
 
   & > div {
@@ -1092,8 +1129,10 @@ meter::-webkit-meter-bar {
   }
 
   .new-message-toast__avatar img {
+    box-sizing: border-box;
     width: 100%;
     height: 100%;
+    border-radius: 0.75rem;
     object-fit: contain;
     object-position: bottom center;
   }
@@ -1102,7 +1141,7 @@ meter::-webkit-meter-bar {
     width: 1px;
     height: 3.25rem;
     flex: none;
-    background: color-mix(in srgb, var(--color-primary) 30%, transparent);
+    background: rgb(114 166 210 / 32%);
   }
 
   .new-message-toast__mail {
@@ -1113,7 +1152,7 @@ meter::-webkit-meter-bar {
     flex: none;
     align-items: center;
     justify-content: center;
-    color: #ff6424;
+    color: #ff5e13;
   }
 
   .new-message-toast__mail > svg {
@@ -1129,7 +1168,7 @@ meter::-webkit-meter-bar {
     height: 0.65rem;
     border: 2px solid var(--color-base-200);
     border-radius: 9999px;
-    background: #ff6424;
+    background: #ff5e13;
   }
 
   .new-message-toast__copy {
@@ -1152,10 +1191,12 @@ meter::-webkit-meter-bar {
 
   .new-message-toast__copy small {
     overflow: hidden;
-    margin-top: 0.2rem;
-    color: color-mix(in srgb, var(--color-base-content) 68%, var(--color-primary) 32%);
+    margin-top: 0.15rem;
+    padding-bottom: 0.12rem;
+    color: #a9c6dc;
     font-size: 0.85rem;
     font-weight: 600;
+    line-height: 1.35;
     text-overflow: ellipsis;
     white-space: nowrap;
   }
@@ -1164,7 +1205,7 @@ meter::-webkit-meter-bar {
     width: 0.9rem;
     height: 0.9rem;
     flex: none;
-    color: #ff6424;
+    color: #ff5e13;
   }
 
   @media (max-width: 640px) {

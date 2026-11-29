@@ -359,6 +359,7 @@ export default function ContractOffer() {
             <HoldButton
               className="btn-ghost"
               disabled={working}
+              durationMs={1000}
               fillClassName="bg-error/20"
               onHoldStart={declineAudio.play}
               onHoldEnd={declineAudio.stop}
@@ -407,6 +408,7 @@ const HOLD_DURATION_MS = 3000;
 function HoldButton(props: {
   children: React.ReactNode;
   className?: string;
+  durationMs?: number;
   fillClassName: string;
   disabled?: boolean;
   onProgress?: (progress: number) => void;
@@ -439,7 +441,7 @@ function HoldButton(props: {
 
     const tick = (now: number) => {
       if (!holding.current) return;
-      const next = Math.min(1, (now - startedAt.current) / HOLD_DURATION_MS);
+      const next = Math.min(1, (now - startedAt.current) / (props.durationMs ?? HOLD_DURATION_MS));
       setProgress(next);
       props.onProgress?.(next);
       if (next >= 1) {
@@ -453,7 +455,14 @@ function HoldButton(props: {
       frame.current = requestAnimationFrame(tick);
     };
     frame.current = requestAnimationFrame(tick);
-  }, [props.disabled, props.onComplete, props.onHoldEnd, props.onHoldStart, props.onProgress]);
+  }, [
+    props.disabled,
+    props.durationMs,
+    props.onComplete,
+    props.onHoldEnd,
+    props.onHoldStart,
+    props.onProgress,
+  ]);
 
   React.useEffect(() => cancel, [cancel]);
   React.useEffect(() => {

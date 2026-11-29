@@ -13,3 +13,5 @@ export { default as TeamBlazon } from './team-blazon';
 export { default as Historial } from './historial';
 export { default as Pagination } from './pagination';
 export { default as JoinedTeamReveal } from './joined-team-reveal';
+export { default as TournamentReveal } from './tournament-reveal';
+export type { TournamentRevealData } from './tournament-reveal';

@@ -26,6 +26,7 @@ import {
   Worldgen,
 } from '@liga/backend/lib';
 import { Bot, Eagers, Constants, Util } from '@liga/shared';
+import { getPostMatchTournamentReveal } from '@liga/backend/handlers/play';
 import { numericUpdateBatches, rankingSnapshotStatement } from '../lib/simulation-bulk-writes';
 
 /**
@@ -845,6 +846,21 @@ export default function () {
             data: { xp: player.xp },
           }),
         ),
+      );
+    }
+
+    const tournamentReveal = await getPostMatchTournamentReveal({
+      match,
+      userTeamId: profile.teamId,
+    });
+    if (tournamentReveal) {
+      WindowManager.send(
+        Constants.WindowIdentifier.Main,
+        {
+          target: '/tournament-reveal',
+          payload: tournamentReveal,
+        },
+        0,
       );
     }
 
