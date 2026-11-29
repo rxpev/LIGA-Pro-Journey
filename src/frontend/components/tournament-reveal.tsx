@@ -1,6 +1,7 @@
 import React from 'react';
 import { format } from 'date-fns';
 import Image from '@liga/frontend/components/image';
+import { useAudio } from '@liga/frontend/hooks';
 import cologneBackground from '@liga/frontend/assets/screens/tournaments/cologne.png';
 import krakowBackground from '@liga/frontend/assets/screens/tournaments/krakow.png';
 import eseaBackground from '@liga/frontend/assets/screens/tournaments/esea.png';
@@ -35,6 +36,7 @@ export type TournamentRevealData = {
   thumbnail?: string | null;
   placement?: string | null;
   postgameMatchId: number;
+  fireworks: boolean;
 };
 
 const backgrounds = {
@@ -78,9 +80,21 @@ export default function TournamentReveal(
 ) {
   const [exiting, setExiting] = React.useState(false);
   const finished = React.useRef(false);
+  const revealSoundPlayed = React.useRef(false);
   const exitTimeout = React.useRef<number>();
+  const playRevealSound = useAudio('reveal.wav');
   const showThumbnail =
     Boolean(props.thumbnail) && !/(?:\bESEA\b|\bCash Cup\b)/i.test(props.tournamentName);
+  const displayedTournamentName =
+    props.outcome === 'playoffs'
+      ? props.tournamentName.replace(/\s+playoffs$/i, '')
+      : props.tournamentName;
+
+  React.useEffect(() => {
+    if (revealSoundPlayed.current) return;
+    revealSoundPlayed.current = true;
+    playRevealSound();
+  }, [playRevealSound]);
 
   const finish = React.useCallback(() => {
     if (finished.current) return;
@@ -109,7 +123,7 @@ export default function TournamentReveal(
         exiting ? 'tournament-reveal-exiting' : ''
       } ${props.className ?? ''}`}
       aria-live="polite"
-      aria-label={`${outcomeLabels[props.outcome]} ${props.tournamentName}`}
+      aria-label={`${outcomeLabels[props.outcome]} ${displayedTournamentName}`}
     >
       <img
         src={backgrounds[props.background]}
@@ -124,7 +138,7 @@ export default function TournamentReveal(
             {outcomeLabels[props.outcome]}
           </p>
           <h1 className="tournament-reveal-title mt-[2vh] text-[clamp(3rem,7vw,7.5rem)] leading-[0.92] font-black tracking-[-0.025em] uppercase drop-shadow-[0_6px_24px_rgba(0,0,0,0.8)]">
-            {props.tournamentName}
+            {displayedTournamentName}
           </h1>
         </div>
 

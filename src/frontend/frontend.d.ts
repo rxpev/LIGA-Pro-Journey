@@ -14,6 +14,7 @@ declare const api: typeof import('./lib/api').default;
 declare type ModalRequest<T = unknown> = {
   target: string;
   payload?: T;
+  fireworks?: boolean;
 };
 
 /** @interface */

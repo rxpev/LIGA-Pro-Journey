@@ -1,5 +1,6 @@
 import React from 'react';
 import Image from '@liga/frontend/components/image';
+import { useAudio } from '@liga/frontend/hooks';
 import joinedTeamBackground from '@liga/frontend/assets/screens/joinedteam.png';
 import joinedTeamBackground2 from '@liga/frontend/assets/screens/joinedteam2.png';
 
@@ -19,11 +20,19 @@ type JoinedTeamRevealProps = {
 export default function JoinedTeamReveal(props: JoinedTeamRevealProps) {
   const [exiting, setExiting] = React.useState(false);
   const finished = React.useRef(false);
+  const revealSoundPlayed = React.useRef(false);
   const exitTimeout = React.useRef<number>();
+  const playRevealSound = useAudio('reveal.wav');
   const background = React.useMemo(
     () => backgrounds[Math.floor(Math.random() * backgrounds.length)],
     [],
   );
+
+  React.useEffect(() => {
+    if (revealSoundPlayed.current) return;
+    revealSoundPlayed.current = true;
+    playRevealSound();
+  }, [playRevealSound]);
 
   const finish = React.useCallback(() => {
     if (finished.current) return;

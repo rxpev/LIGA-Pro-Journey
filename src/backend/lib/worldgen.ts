@@ -7155,6 +7155,19 @@ export async function sendEmail(
   sentAt: Date,
   notify = true,
 ) {
+  // A player can change teams while the same tournament season is still in
+  // progress. Tournament threads traditionally share a season-based subject,
+  // but an Email has only one canonical sender. Appending a new coach's
+  // dialogue to the old coach's Email makes the inbox mistake it for a player
+  // reply, so give the new sender a separate conversation instead.
+  const existingConversation = await DatabaseClient.prisma.email.findUnique({
+    where: { subject },
+    select: { fromId: true },
+  });
+  const conversationSubject =
+    existingConversation && existingConversation.fromId !== persona.id
+      ? `${subject} — ${persona.name}`
+      : subject;
   const dialogues: Prisma.EmailUpsertArgs['create']['dialogues'] = {
     create: {
       sentAt,
@@ -7165,14 +7178,14 @@ export async function sendEmail(
     },
   };
   const email = await DatabaseClient.prisma.email.upsert({
-    where: { subject },
+    where: { subject: conversationSubject },
     update: {
       dialogues,
       read: false,
       sentAt,
     },
     create: {
-      subject,
+      subject: conversationSubject,
       dialogues,
       sentAt,
       from: {
@@ -8107,6 +8120,10 @@ async function sendIemCologneCoachOutcome(
   if (!profile?.teamId || profile.player?.starter !== true) return null;
 
   const events = completedMatches.flatMap((match) => {
+    // Automatic advances are persisted as completed matches with only one real
+    // participant. Their placeholder result must not produce a playoff outcome.
+    if (match.competitors.filter((competitor) => competitor.teamId != null).length < 2) return [];
+
     const userResult = match.competitors.find(
       (competitor) => competitor.teamId === profile.teamId,
     );
@@ -8860,6 +8877,10 @@ async function sendIemKrakowCoachOutcome(
     eliminationStage: IemKrakowGroupEliminationStage | null;
   }> = [];
   for (const match of completedMatches) {
+    // Automatic advances are persisted as completed matches with only one real
+    // participant. Their placeholder result must not produce a playoff outcome.
+    if (match.competitors.filter((competitor) => competitor.teamId != null).length < 2) continue;
+
     const result = match.competitors.find((competitor) => competitor.teamId === profile.teamId);
     if (!result) continue;
     const id = JSON.parse(match.payload) as { s?: number; r?: number };
@@ -10086,9 +10107,10 @@ export async function sendUserAward(
           );
         }
         case Constants.AwardAction.CONFETTI:
-          WindowManager.get(Constants.WindowIdentifier.Main).webContents?.send(
-            Constants.IPCRoute.CONFETTI_START,
-          );
+          // Tournament fireworks are started by the postmatch modal after the
+          // tournament reveal has closed. Award processing can happen earlier
+          // (and also runs during calendar simulation), so it must not trigger
+          // the effect directly.
           return Promise.resolve();
         default:
           return Promise.resolve();

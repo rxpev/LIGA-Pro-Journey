@@ -323,6 +323,18 @@ function Root() {
     window.dispatchEvent(new CustomEvent('liga:trial-coach-typing', { detail: false }));
   }, [dispatch, trialReveal]);
 
+  const completeTournamentReveal = React.useCallback(() => {
+    if (!tournamentReveal) return;
+
+    const { postgameMatchId, fireworks } = tournamentReveal;
+    setTournamentReveal(null);
+    api.window.send<ModalRequest>(Constants.WindowIdentifier.Modal, {
+      target: '/postgame',
+      payload: postgameMatchId,
+      fireworks,
+    });
+  }, [tournamentReveal]);
+
   React.useEffect(() => {
     const removeClosePromptListener = api.ipc.on(Constants.IPCRoute.CALENDAR_CONFIRM_CLOSE, () => {
       audioNegativeAlert();
@@ -567,14 +579,7 @@ function Root() {
         <TournamentReveal
           {...tournamentReveal}
           className="fixed inset-0 z-[310]"
-          onComplete={() => {
-            const matchId = tournamentReveal.postgameMatchId;
-            setTournamentReveal(null);
-            api.window.send<ModalRequest>(Constants.WindowIdentifier.Modal, {
-              target: '/postgame',
-              payload: matchId,
-            });
-          }}
+          onComplete={completeTournamentReveal}
         />
       )}
       {trialReveal && (

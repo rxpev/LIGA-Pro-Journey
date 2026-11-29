@@ -12,6 +12,7 @@ import { localeUpdate, profileUpdate, shortlistUpdate } from '@liga/frontend/red
 import { useAudio, useTheme } from '@liga/frontend/hooks';
 import { MemoryRouter, Route, Routes as RouterRoutes } from 'react-router-dom';
 import { FaTimes } from 'react-icons/fa';
+import { Confetti } from '@liga/frontend/components';
 
 type InAppModalRequest = ModalRequest & {
   inAppModal?: boolean;
@@ -118,6 +119,12 @@ function ModalContent(props: {
           useMainMenuTheme: isFaceitRoute,
         }
       : props.request.payload;
+
+  React.useEffect(() => {
+    if (props.request.target === '/postgame' && props.request.fireworks) {
+      Confetti.start();
+    }
+  }, [props.request.fireworks, props.request.target]);
 
   React.useEffect(() => {
     if (!props.isTop) {

@@ -50,6 +50,7 @@ type TournamentRevealPayload = {
   thumbnail: string;
   placement?: string | null;
   postgameMatchId: number;
+  fireworks: boolean;
 };
 
 function getBracketRound(payload: string) {
@@ -166,6 +167,7 @@ async function getQualifierReveal(params: {
     thumbnail: 'resources://competitions/thumbnail/iem-cologne-krakow.png',
     placement,
     postgameMatchId: match.id,
+    fireworks: outcome === 'qualified',
   };
 }
 
@@ -535,6 +537,7 @@ async function getEseaReveal(params: {
     thumbnail,
     placement,
     postgameMatchId: match.id,
+    fireworks: outcome === 'champions',
   };
 }
 
@@ -1047,6 +1050,7 @@ async function getGenericTournamentReveal(params: {
     thumbnail,
     placement,
     postgameMatchId: match.id,
+    fireworks: outcome === 'champions' || (Boolean(majorOpen) && outcome === 'qualified'),
   };
 }
 
