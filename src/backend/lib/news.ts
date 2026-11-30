@@ -11,6 +11,7 @@ import {
   BlastFinalsFixture,
   buildBlastFinalsDailyArticle,
 } from './news-blast-finals';
+import { buildIemEventDailyArticle, IemEventDailyMatch, IemEventFixture } from './news-iem-events';
 import { MatchReportPlayer } from './news-match-report';
 import { backfillMissingMatchPlayerGameStats } from './match-player-game-stats';
 import { getNationalTeamReference } from './news-team-nationality';
@@ -1565,6 +1566,56 @@ async function getCompletedBlastFinalsMatches(date: Date): Promise<MatchSeed[]> 
   });
 }
 
+const IEM_EVENT_CONFIGS = [
+  {
+    key: 'iem-cologne',
+    name: 'IEM Cologne',
+    groupA: Constants.TierSlug.IEM_COLOGNE_GROUP_A,
+    groupB: Constants.TierSlug.IEM_COLOGNE_GROUP_B,
+    playoffs: Constants.TierSlug.IEM_COLOGNE_PLAYOFFS,
+  },
+  {
+    key: 'iem-krakow',
+    name: 'IEM Krakow',
+    groupA: Constants.TierSlug.IEM_KRAKOW_GROUP_A,
+    groupB: Constants.TierSlug.IEM_KRAKOW_GROUP_B,
+    playoffs: Constants.TierSlug.IEM_KRAKOW_PLAYOFFS,
+  },
+] as const;
+
+const IEM_DAILY_TIER_SLUGS = IEM_EVENT_CONFIGS.flatMap((event) => [
+  event.groupA,
+  event.groupB,
+  event.playoffs,
+]);
+
+async function getCompletedIemEventMatches(date: Date): Promise<MatchSeed[]> {
+  return DatabaseClient.prisma.match.findMany({
+    include: {
+      competition: {
+        include: {
+          competitors: { include: { team: { include: { country: true } } } },
+          federation: true,
+          tier: { include: { league: true } },
+        },
+      },
+      competitors: { include: { team: { include: { country: true } } } },
+      games: {
+        include: { teams: true },
+        orderBy: [{ num: 'asc' }, { id: 'asc' }],
+      },
+    },
+    orderBy: [{ date: 'asc' }, { id: 'asc' }],
+    take: 32,
+    where: {
+      date: { gte: startOfDay(date), lte: endOfDay(date) },
+      matchType: { not: 'FACEIT_PUG' },
+      status: Constants.MatchStatus.COMPLETED,
+      competition: { tier: { slug: { in: IEM_DAILY_TIER_SLUGS } } },
+    },
+  });
+}
+
 async function getCompletedTransfersForNews() {
   return DatabaseClient.prisma.transfer.findMany({
     include: {
@@ -1671,54 +1722,65 @@ export async function hasAutomaticItemsDue(date: Date) {
 
   const from = startOfDay(date);
   const to = endOfDay(date);
-  const [acceptedTransfer, expiredTransfer, eseaMainFinal, blastFinalsMatch] = await Promise.all([
-    DatabaseClient.prisma.transfer.findFirst({
-      where: {
-        status: {
-          in: [Constants.TransferStatus.TEAM_ACCEPTED, Constants.TransferStatus.PLAYER_ACCEPTED],
-        },
-        target: {
-          careerStints: {
-            some: {
-              startedAt: { gte: from, lte: to },
+  const [acceptedTransfer, expiredTransfer, eseaMainFinal, blastFinalsMatch, iemEventMatch] =
+    await Promise.all([
+      DatabaseClient.prisma.transfer.findFirst({
+        where: {
+          status: {
+            in: [Constants.TransferStatus.TEAM_ACCEPTED, Constants.TransferStatus.PLAYER_ACCEPTED],
+          },
+          target: {
+            careerStints: {
+              some: {
+                startedAt: { gte: from, lte: to },
+              },
             },
           },
         },
-      },
-      select: { id: true },
-    }),
-    DatabaseClient.prisma.transfer.findFirst({
-      where: {
-        status: Constants.TransferStatus.EXPIRED,
-        target: {
-          lastOfferAt: { gte: from, lte: to },
+        select: { id: true },
+      }),
+      DatabaseClient.prisma.transfer.findFirst({
+        where: {
+          status: Constants.TransferStatus.EXPIRED,
+          target: {
+            lastOfferAt: { gte: from, lte: to },
+          },
         },
-      },
-      select: { id: true },
-    }),
-    DatabaseClient.prisma.match.findFirst({
-      where: {
-        date: { gte: from, lte: to },
-        status: Constants.MatchStatus.COMPLETED,
-        competition: {
-          status: Constants.CompetitionStatus.COMPLETED,
-          federation: { slug: Constants.FederationSlug.ESPORTS_EUROPA },
-          tier: { slug: Constants.TierSlug.LEAGUE_MAIN_PLAYOFFS },
+        select: { id: true },
+      }),
+      DatabaseClient.prisma.match.findFirst({
+        where: {
+          date: { gte: from, lte: to },
+          status: Constants.MatchStatus.COMPLETED,
+          competition: {
+            status: Constants.CompetitionStatus.COMPLETED,
+            federation: { slug: Constants.FederationSlug.ESPORTS_EUROPA },
+            tier: { slug: Constants.TierSlug.LEAGUE_MAIN_PLAYOFFS },
+          },
         },
-      },
-      select: { id: true },
-    }),
-    DatabaseClient.prisma.match.findFirst({
-      where: {
-        date: { gte: from, lte: to },
-        status: Constants.MatchStatus.COMPLETED,
-        competition: { tier: { slug: Constants.TierSlug.BLAST_FINALS } },
-      },
-      select: { id: true },
-    }),
-  ]);
+        select: { id: true },
+      }),
+      DatabaseClient.prisma.match.findFirst({
+        where: {
+          date: { gte: from, lte: to },
+          status: Constants.MatchStatus.COMPLETED,
+          competition: { tier: { slug: Constants.TierSlug.BLAST_FINALS } },
+        },
+        select: { id: true },
+      }),
+      DatabaseClient.prisma.match.findFirst({
+        where: {
+          date: { gte: from, lte: to },
+          status: Constants.MatchStatus.COMPLETED,
+          competition: { tier: { slug: { in: IEM_DAILY_TIER_SLUGS } } },
+        },
+        select: { id: true },
+      }),
+    ]);
 
-  return Boolean(acceptedTransfer || expiredTransfer || eseaMainFinal || blastFinalsMatch);
+  return Boolean(
+    acceptedTransfer || expiredTransfer || eseaMainFinal || blastFinalsMatch || iemEventMatch,
+  );
 }
 
 function getTopPlayersOfYearEventWeight(tierSlug?: string | null, federationSlug?: string | null) {
@@ -4904,6 +4966,168 @@ async function buildBlastFinalsDailyDrafts(matches: MatchSeed[], publishedAt: Da
   return drafts;
 }
 
+function getIemGroupLabel(tierSlug: string): 'Group A' | 'Group B' | undefined {
+  if (
+    tierSlug === Constants.TierSlug.IEM_COLOGNE_GROUP_A ||
+    tierSlug === Constants.TierSlug.IEM_KRAKOW_GROUP_A
+  ) {
+    return 'Group A';
+  }
+  if (
+    tierSlug === Constants.TierSlug.IEM_COLOGNE_GROUP_B ||
+    tierSlug === Constants.TierSlug.IEM_KRAKOW_GROUP_B
+  ) {
+    return 'Group B';
+  }
+  return undefined;
+}
+
+async function buildIemEventDailyDrafts(matches: MatchSeed[], publishedAt: Date) {
+  if (!matches.length) return [];
+  const drafts: NewsDraft[] = [];
+  const dayStart = startOfDay(publishedAt);
+  const dayEnd = endOfDay(publishedAt);
+
+  for (const config of IEM_EVENT_CONFIGS) {
+    const tierSlugs: string[] = [config.groupA, config.groupB, config.playoffs];
+    const eventMatches = matches.filter(
+      (match) => match.competition && tierSlugs.includes(match.competition.tier.slug),
+    );
+    if (!eventMatches.length) continue;
+    const season = eventMatches[0].competition.season;
+    const eventCompetitions = await DatabaseClient.prisma.competition.findMany({
+      where: {
+        season,
+        tier: { slug: { in: tierSlugs } },
+      },
+      include: {
+        federation: true,
+        tier: { include: { league: true } },
+      },
+      orderBy: { id: 'asc' },
+    });
+    const eventCompetitionIds = eventCompetitions.map((competition) => competition.id);
+    const incomplete = await DatabaseClient.prisma.match.count({
+      where: {
+        competitionId: { in: eventCompetitionIds },
+        date: { gte: dayStart, lte: dayEnd },
+        status: { not: Constants.MatchStatus.COMPLETED },
+      },
+    });
+    if (incomplete) continue;
+
+    const playerReports = await getBlastFinalsPlayerReports(eventMatches);
+    const dailyMatches = eventMatches
+      .map((match) => {
+        const report = toBlastFinalsDailyMatch(match, playerReports.get(match.id) || []);
+        if (!report || !match.competition) return null;
+        const tierSlug = match.competition.tier.slug;
+        return {
+          ...report,
+          stage: tierSlug === config.playoffs ? 'playoffs' : 'groups',
+          groupLabel: getIemGroupLabel(tierSlug),
+        } as IemEventDailyMatch;
+      })
+      .filter(Boolean) as IemEventDailyMatch[];
+    if (!dailyMatches.length) continue;
+
+    const futureMatches = await DatabaseClient.prisma.match.findMany({
+      where: {
+        competitionId: { in: eventCompetitionIds },
+        date: { gt: dayEnd },
+      },
+      include: {
+        competition: { include: { tier: true } },
+        competitors: { include: { team: { include: { country: true } } } },
+      },
+      orderBy: [{ date: 'asc' }, { id: 'asc' }],
+      take: 16,
+    });
+    const upcoming: IemEventFixture[] = futureMatches.map((match) => ({
+      id: match.id,
+      date: match.date,
+      roundLabel: Util.getMatchRoundLabel(match),
+      groupLabel: getIemGroupLabel(match.competition!.tier.slug),
+      teams: match.competitors.map((entry) => {
+        if (!entry.team) return null;
+        const laterFeeder = futureMatches.some(
+          (candidate) =>
+            candidate.id !== match.id &&
+            candidate.date > dayEnd &&
+            candidate.date < match.date &&
+            candidate.competitors.some((competitor) => competitor.teamId === entry.teamId),
+        );
+        return laterFeeder
+          ? null
+          : {
+              id: entry.team.id,
+              name: entry.team.name,
+              flagCode: toFlagCode(entry.team.country.code),
+            };
+      }),
+    }));
+    const groupCompetitions = eventCompetitions.filter(
+      (competition) =>
+        competition.tier.slug === config.groupA || competition.tier.slug === config.groupB,
+    );
+    const groupsComplete =
+      groupCompetitions.length === 2 &&
+      groupCompetitions.every(
+        (competition) => competition.status === Constants.CompetitionStatus.COMPLETED,
+      );
+    const currentHasPlayoffs = dailyMatches.some((match) => match.stage === 'playoffs');
+    const representative =
+      eventCompetitions.find(
+        (competition) =>
+          competition.tier.slug === (currentHasPlayoffs ? config.playoffs : config.groupA),
+      ) || eventCompetitions[0];
+    if (!representative) continue;
+    const city = Util.getCompetitionHostingLocationCity(representative.location) || '';
+    const eventName = `${config.name} ${getCompetitionYear(representative)}`;
+    const article = buildIemEventDailyArticle({
+      competition: { id: representative.id, name: eventName, city },
+      publishedAt,
+      matches: dailyMatches,
+      upcoming,
+      groupsComplete,
+    });
+    const finalMatch = dailyMatches.find((match) => {
+      const label = match.roundLabel.toLowerCase();
+      return match.stage === 'playoffs' && (label.includes('grand final') || label === 'final');
+    });
+    const logo = getCompetitionLogo(representative);
+    drafts.push({
+      type: 'ARTICLE',
+      topic: 'COMPETITIONS',
+      ...article,
+      image: logo,
+      priority: finalMatch ? 92 : 88,
+      eventKey: `${AUTO_EVENT_PREFIX}:${config.key}-daily:${season}:${format(publishedAt, 'yyyy-MM-dd')}`,
+      payload: {
+        competitionId: representative.id,
+        competitionLogo: logo,
+        dashboardThumbnail: 'resources://competitions/thumbnail/iem-cologne-krakow.png',
+        goldenArticle: Boolean(finalMatch),
+        hideArticleImage: true,
+        matchIds: dailyMatches.map((match) => match.id),
+        teamIds: uniqueRelatedEntities(
+          eventMatches.flatMap((match) => match.competitors.map((entry) => entry.team)),
+        ).map((team) => team.id),
+        flagCode: getCompetitionFlagCode(eventMatches[0].competition),
+        relatedTeams: uniqueRelatedEntities(
+          eventMatches.flatMap((match) =>
+            match.competitors.map((entry) => toRelatedTeam(entry.team)),
+          ),
+        ).filter(Boolean),
+        showMatchPanel: true,
+      },
+      publishedAt,
+    });
+  }
+
+  return drafts;
+}
+
 async function buildQualifierDraft(
   competition: NewsCompetition,
   publishedAt: Date,
@@ -7756,6 +7980,9 @@ export async function generateAutomaticItems(date?: Date) {
   // Keep BLAST coverage independent of the general 100-match daily cap: busy
   // league days must not silently omit one of the event's completed matches.
   const completedBlastFinalsMatches = await getCompletedBlastFinalsMatches(publishedAt);
+  // IEM group coverage spans two separate competition records and later moves
+  // into a third playoff record, so load the event stages independently too.
+  const completedIemEventMatches = await getCompletedIemEventMatches(publishedAt);
 
   const transfers = await getCompletedTransfersForNews();
   const allMvps = includeStatistics ? await findCompetitionMvps({}) : [];
@@ -7810,6 +8037,7 @@ export async function generateAutomaticItems(date?: Date) {
     completedBlastFinalsMatches,
     publishedAt,
   );
+  const iemEventDailyDrafts = await buildIemEventDailyDrafts(completedIemEventMatches, publishedAt);
   const rmrOpenQualifiersConcludedDraft = await buildRmrOpenQualifiersConcludedDraft(
     profile.season || 0,
     publishedAt,
@@ -7821,6 +8049,7 @@ export async function generateAutomaticItems(date?: Date) {
       ...mvpDrafts,
       ...eseaMainWinnerDrafts,
       ...blastFinalsDailyDrafts,
+      ...iemEventDailyDrafts,
       topPlayersOfYearDraft,
       rmrOpenQualifiersConcludedDraft,
     ].filter(Boolean),

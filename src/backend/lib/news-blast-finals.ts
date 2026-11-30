@@ -71,7 +71,7 @@ const TRANSITIONS = [
   'Elsewhere,',
   'Meanwhile,',
   'Attention then turned to the lower bracket, where',
-  'The day’s remaining encounter saw',
+  'In the day’s remaining encounter,',
 ];
 
 function parseId(payload: string): BracketMatchId {
