@@ -2120,13 +2120,15 @@ export default function () {
                         />
                       </div>
                     )}
-                    <figure className="border-base-content/10 bg-base-100 mb-6 overflow-hidden border">
-                      <img
-                        src={selected.image || undefined}
-                        alt=""
-                        className="block h-auto w-full"
-                      />
-                    </figure>
+                    {!selectedHidesArticleImage && (
+                      <figure className="border-base-content/10 bg-base-100 mb-6 overflow-hidden border">
+                        <img
+                          src={selected.image || undefined}
+                          alt=""
+                          className="block h-auto w-full"
+                        />
+                      </figure>
+                    )}
                     {selectedCenteredBody?.remainingBody && (
                       <NewsBody
                         body={selectedCenteredBody.remainingBody}
