@@ -23,7 +23,10 @@ const MAIN_TAB_PATHS = [
   '/inbox',
 ];
 
-const INBOX_TAB = MAIN_TAB_PATHS.indexOf('/inbox');
+const RELOAD_ON_OPEN_TABS = new Set([
+  MAIN_TAB_PATHS.indexOf('/news'),
+  MAIN_TAB_PATHS.indexOf('/inbox'),
+]);
 
 type Page = {
   content: React.ReactNode;
@@ -128,7 +131,7 @@ export default function AnimatedOutlet() {
           }}
         >
           <LocationContext.Provider
-            key={page.tab === INBOX_TAB ? page.routeKey : undefined}
+            key={RELOAD_ON_OPEN_TABS.has(page.tab) ? page.routeKey : undefined}
             value={page.locationContext}
           >
             {page.content}
