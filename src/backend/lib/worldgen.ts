@@ -531,6 +531,9 @@ const REGEN_REGION_SETTINGS = {
     xp: [20, 60],
   },
   north_america: {
+    // North America temporarily shares the European portrait pool until it
+    // receives a dedicated set of regen images.
+    avatarDirectory: 'europe',
     namePool: 'north_america',
     countryCodes: ['CA', 'US'],
     elo: [2200, 3300],
@@ -545,6 +548,7 @@ const REGEN_REGION_SETTINGS = {
     xp: [20, 55],
   },
   europe: {
+    avatarDirectory: 'europe',
     namePool: 'europe',
     countryCodes: [],
     elo: [2300, 4200],
@@ -15691,7 +15695,21 @@ async function generateNpcRegenIntake(urgentOnly = false, repairTeamIds?: Set<nu
       .map((avatar, avatarIndex) => (avatar.region === region ? avatarIndex : -1))
       .filter((avatarIndex) => avatarIndex >= 0);
     const avatarIndex = regionalAvatarIndexes.length ? sample(regionalAvatarIndexes)! : -1;
-    const avatar = avatarIndex >= 0 ? availableAvatars.splice(avatarIndex, 1)[0] : null;
+    const avatar = avatarIndex >= 0 ? availableAvatars[avatarIndex] : null;
+    // A directory can intentionally be shared by multiple regions. Remove
+    // every entry for the selected URL so one intake cannot assign the same
+    // portrait twice through two regional aliases.
+    if (avatar) {
+      for (
+        let candidateIndex = availableAvatars.length - 1;
+        candidateIndex >= 0;
+        candidateIndex -= 1
+      ) {
+        if (availableAvatars[candidateIndex].url === avatar.url) {
+          availableAvatars.splice(candidateIndex, 1);
+        }
+      }
+    }
     const regionSettings = REGEN_REGION_SETTINGS[region];
 
     const isSniper = request.role === 'SNIPER';
@@ -15746,6 +15764,7 @@ export async function onNpcRegenIntake(_: Calendar) {
 // tests that exercise the real Prisma transaction and repair paths.
 export const __npcWorldgenTest = {
   findNpcBenchMarketVictim,
+  getRegenAvatarPool,
   prepareNpcBenchMarketBuyer,
   parseRegenNamePools,
   createMatchdays,

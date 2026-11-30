@@ -66,6 +66,21 @@ async function main() {
   try {
     await DatabaseClient.connect(0);
     prisma = DatabaseClient.prisma;
+    const regenAvatarPool = await worldgen.__npcWorldgenTest.getRegenAvatarPool();
+    const europeanAvatarUrls = new Set(
+      regenAvatarPool.filter((avatar) => avatar.region === 'europe').map((avatar) => avatar.url),
+    );
+    const northAmericanAvatarUrls = new Set(
+      regenAvatarPool
+        .filter((avatar) => avatar.region === 'north_america')
+        .map((avatar) => avatar.url),
+    );
+    assert.ok(europeanAvatarUrls.size > 0, 'European regens must load the European portraits');
+    assert.deepEqual(
+      northAmericanAvatarUrls,
+      europeanAvatarUrls,
+      'North American regens must currently share the European portraits',
+    );
     // Compare the prepared buyer index with the original per-candidate scan.
     // Include XP ties, age bonuses and legacy role aliases as well as real
     // national/affinity rosters from the packaged database.
@@ -314,6 +329,11 @@ async function main() {
       where: { teamId: shortageTeam.id, starter: true, isRegen: true, role: ROLE_SNIPER },
     });
     assert.ok(shortageRegen, 'urgent supply should be a domestic role-correct regen');
+    assert.match(
+      shortageRegen.avatar || '',
+      /^resources:\/\/regens\/europe\//,
+      'European regens should receive a portrait from the European pool',
+    );
 
     // Retire the rifler benched by the AWP replacement so the next scenario
     // has genuinely exhausted domestic teamless and benched supply.
