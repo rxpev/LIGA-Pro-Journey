@@ -190,7 +190,9 @@ You have been moved to the bench and placed on the transfer list.
 **Context**
 
 Your performance in the {{it.tierName}} has not met the expectations set by the management.
-Your statistics and KD of **{{it.kd}}** in the last 30 days has not been satisfactory.
+Across your latest **{{it.maps}} official maps**, you averaged a **{{it.rating}} rating**.
+The team took **{{it.actualWinRate}}** of the available match points across **{{it.matches}} matches**, compared with an Elo expectation of **{{it.expectedWinRate}}**.
+Your final role-adjusted performance score was **{{it.performanceScore}}**.
 
 You can still receive offers while benched. We wish you the best of luck in finding a new team!
 

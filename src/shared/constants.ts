@@ -1832,41 +1832,6 @@ export const UserOfferSettings = {
 };
 
 export const PlayerContractSettings = {
-  // Bench evaluation
-  BENCH_MIN_LEAGUE_MATCHES: 7,
-  BENCH_KD_MIN_BY_TIER: {
-    [TierSlug.LEAGUE_OPEN]: 0.9,
-    [TierSlug.LEAGUE_INTERMEDIATE]: 0.95,
-    [TierSlug.LEAGUE_MAIN]: 1.0,
-    [TierSlug.LEAGUE_ADVANCED]: 1.05,
-    [TierSlug.LEAGUE_PRO]: 1.1,
-  },
-  BENCH_PBX_BY_TIER: {
-    [TierSlug.LEAGUE_OPEN]: 30,
-    [TierSlug.LEAGUE_INTERMEDIATE]: 35,
-    [TierSlug.LEAGUE_MAIN]: 50,
-    [TierSlug.LEAGUE_ADVANCED]: 65,
-    [TierSlug.LEAGUE_PRO]: 80,
-  },
-
-  // Kick evaluation (early termination)
-  KICK_MIN_LEAGUE_MATCHES: 6,
-  KICK_WINDOW_DAYS: 90,
-  KICK_KD_MAX_BY_TIER: {
-    [TierSlug.LEAGUE_OPEN]: 0.7,
-    [TierSlug.LEAGUE_INTERMEDIATE]: 0.75,
-    [TierSlug.LEAGUE_MAIN]: 0.8,
-    [TierSlug.LEAGUE_ADVANCED]: 0.9,
-    [TierSlug.LEAGUE_PRO]: 0.95,
-  },
-  KICK_PBX_BY_TIER: {
-    [TierSlug.LEAGUE_OPEN]: 50,
-    [TierSlug.LEAGUE_INTERMEDIATE]: 20,
-    [TierSlug.LEAGUE_MAIN]: 25,
-    [TierSlug.LEAGUE_ADVANCED]: 30,
-    [TierSlug.LEAGUE_PRO]: 45,
-  },
-
   // Extension
   EXTENSION_EVAL_DAYS_BEFORE_END: 30,
   EXTENSION_RECENT_MAPS: 15,
@@ -1883,7 +1848,6 @@ export const PlayerContractSettings = {
   EXTENSION_POST_BENCH_CHANCE_MAX: 85,
   EXTENSION_ROSTER_STABILITY_CHANCE_MIN: 15,
   EXTENSION_ROSTER_STABILITY_CHANCE_MAX: 70,
-  REVIEW_MIN_MATCHES_LAST_30_DAYS: 3,
 };
 
 /**

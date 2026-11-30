@@ -22,6 +22,8 @@ import { AppStateContext, AppStateProvider } from '@liga/frontend/redux';
 import { useAudio, useLoopingAudio, useTheme, useTranslation } from '@liga/frontend/hooks';
 import {
   AnimatedOutlet,
+  BenchedTeamReveal,
+  type BenchedTeamRevealData,
   Confetti,
   Image,
   JoinedTeamReveal,
@@ -295,6 +297,7 @@ function Root() {
     series: number;
   } | null>(null);
   const [tournamentReveal, setTournamentReveal] = React.useState<TournamentRevealData | null>(null);
+  const [benchedReveal, setBenchedReveal] = React.useState<BenchedTeamRevealData | null>(null);
 
   React.useEffect(() => {
     const showTrialReveal = (event: Event) => {
@@ -334,6 +337,8 @@ function Root() {
       fireworks,
     });
   }, [tournamentReveal]);
+
+  const completeBenchedReveal = React.useCallback(() => setBenchedReveal(null), []);
 
   React.useEffect(() => {
     const removeClosePromptListener = api.ipc.on(Constants.IPCRoute.CALENDAR_CONFIRM_CLOSE, () => {
@@ -496,6 +501,8 @@ function Root() {
 
         if (payload?.target === '/tournament-reveal') {
           setTournamentReveal(payload.payload as TournamentRevealData);
+        } else if (payload?.target === '/benched-reveal') {
+          setBenchedReveal(payload.payload as BenchedTeamRevealData);
         } else if (payload?.target && !payload.inAppModal) {
           navigate(payload.target, { state: payload.payload });
         }
@@ -575,6 +582,13 @@ function Root() {
 
   return (
     <React.StrictMode>
+      {benchedReveal && (
+        <BenchedTeamReveal
+          {...benchedReveal}
+          className="fixed inset-0 z-[320]"
+          onComplete={completeBenchedReveal}
+        />
+      )}
       {tournamentReveal && (
         <TournamentReveal
           {...tournamentReveal}

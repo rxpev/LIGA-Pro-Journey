@@ -427,6 +427,9 @@ model Player {
   rosterStabilityTriggeredAt        DateTime?
   contractBenchStartedAt            DateTime?
   contractRosterBaseline            String?
+  performanceReviewPoorStreak       Int       @default(0)
+  performanceReviewLastScore        Float?
+  performanceReviewLastAt           DateTime?
   lastOfferAt                       DateTime?
   passiveOfferSeason                Int       @default(0)
   passiveOffersThisSeason           Int       @default(0)

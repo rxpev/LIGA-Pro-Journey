@@ -84,6 +84,11 @@ import {
   getTrialSuccessResponseTier,
 } from '@liga/locale/en/trial';
 import {
+  getPlayerPerformanceCoachMessage,
+  PlayerPerformanceMessageContext,
+  PlayerPerformanceMessageValues,
+} from '@liga/locale/en/player-performance';
+import {
   getDirectContractChatMessage,
   getTrialContractChatMessage,
   getTrialContractDecisionMessage,
@@ -94,6 +99,14 @@ import {
 } from './trial-contract-offer';
 import { upsertCompetitionMvp } from './competition-mvps';
 import { backfillMissingMatchPlayerGameStats } from './match-player-game-stats';
+import {
+  evaluateUserPerformance,
+  getUserPerformanceBenchEligibility,
+  reviewUserPerformance,
+  USER_PERFORMANCE_SETTINGS,
+  UserPerformanceEvaluation,
+  UserPerformanceReview,
+} from './user-performance';
 import {
   getCoachTierFromTeamTier,
   getMajorOpenQualifierCoachMessage,
@@ -4272,6 +4285,9 @@ export async function acceptTransferOffer(transferId: number, notifyAcceptanceEm
       academyPromotionPlayerId:
         offer.offerType === 'ACADEMY_PROMOTION_USER' ? null : offer.academyPromotionPlayerId,
       contractBenchStartedAt: null,
+      performanceReviewPoorStreak: 0,
+      performanceReviewLastScore: null,
+      performanceReviewLastAt: null,
     },
   });
 
@@ -4702,11 +4718,92 @@ export async function rejectTransferOffer(transferId: number, notifyResponseEmai
   return Promise.resolve();
 }
 
+function getPerformanceCoachMessageValues(params: {
+  profile: any;
+  team: any;
+  coach: any;
+  evaluation: UserPerformanceEvaluation;
+  poorReviewCount: number;
+  replacement?: { name?: string | null; role?: string | null } | null;
+}): PlayerPerformanceMessageValues {
+  const { profile, team, coach, evaluation, poorReviewCount, replacement = null } = params;
+  const role = normalizeRole(profile.player?.role);
+  const displayRole = role === 'SNIPER' ? 'AWPer' : role === 'IGL' ? 'IGL' : 'Rifler';
+  const replacementRole = normalizeRole(replacement?.role);
+  const displayReplacementRole =
+    replacementRole === 'SNIPER' ? 'AWPer' : replacementRole === 'IGL' ? 'IGL' : 'Rifler';
+  const percentage = (value: number | null) =>
+    value == null ? 'N/A' : `${Math.round(value * 100)}%`;
+  const signedRating = (value: number | null) => {
+    if (value == null || Math.abs(value) < 0.005) return 'stable';
+    return `${value > 0 ? '+' : ''}${value.toFixed(2)}`;
+  };
+  const resultsDelta =
+    evaluation.resultsDelta == null
+      ? 'N/A'
+      : `${evaluation.resultsDelta >= 0 ? '+' : ''}${Math.round(
+          evaluation.resultsDelta * 100,
+        )} percentage points`;
+
+  return {
+    playerName: profile.player?.name ?? profile.name ?? 'Player',
+    teamName: team.name,
+    coachName: coach.name,
+    role: displayRole,
+    tierName: getTeamTierName(team.tier),
+    rating: evaluation.rating?.toFixed(2) ?? 'N/A',
+    maps: String(evaluation.maps),
+    matches: String(evaluation.matches),
+    recentFiveRating: evaluation.recentFiveRating?.toFixed(2) ?? 'N/A',
+    previousTenRating: evaluation.previousRating?.toFixed(2) ?? 'N/A',
+    ratingTrend: signedRating(evaluation.ratingTrend),
+    actualWinRate: percentage(evaluation.actualWinRate),
+    expectedWinRate: percentage(evaluation.expectedWinRate),
+    resultsDelta,
+    performanceScore: `${Math.round(evaluation.performanceScore * 100)}/100`,
+    poorReviewCount: String(poorReviewCount),
+    requiredReviewCount: String(evaluation.poorReviewsRequired),
+    replacementName: replacement?.name ?? 'the incoming player',
+    replacementRole: displayReplacementRole,
+  };
+}
+
+function getPerformanceCoachMessage(params: {
+  context: PlayerPerformanceMessageContext;
+  profile: any;
+  team: any;
+  coach: any;
+  evaluation: UserPerformanceEvaluation;
+  poorReviewCount: number;
+  now: Date;
+  replacement?: { name?: string | null; role?: string | null } | null;
+}) {
+  const seed =
+    Number(params.profile.player?.id ?? params.profile.playerId ?? 0) * 31 +
+    Math.floor(params.now.getTime() / 86_400_000) +
+    params.poorReviewCount * 7;
+  let variation = Math.abs(seed) % 3;
+  if (
+    params.context === 'initial-warning' &&
+    normalizeRole(params.profile.player?.role) !== 'IGL' &&
+    params.evaluation.maps < 15 &&
+    variation === 1
+  ) {
+    variation = 0;
+  }
+  return getPlayerPerformanceCoachMessage({
+    context: params.context,
+    role: params.profile.player?.role,
+    variation,
+    values: getPerformanceCoachMessageValues(params),
+  });
+}
+
 /**
  * Benches the user player
  * - starter=false, transferListed=true
  * - convert future MATCHDAY_USER -> MATCHDAY_NPC for this team
- * - send PlayerBenched email (tier name + KD + team standing/form + reason)
+ * - send PlayerBenched email with the role-aware performance evidence
  */
 export async function benchUserPlayer(params: {
   teamId: number;
@@ -4714,8 +4811,9 @@ export async function benchUserPlayer(params: {
   now: Date;
   reason?: string;
   suppressEmail?: boolean;
+  performance?: UserPerformanceEvaluation | null;
 }) {
-  const { teamId, playerId, now, reason, suppressEmail = false } = params;
+  const { teamId, playerId, now, reason, suppressEmail = false, performance = null } = params;
   const prisma = DatabaseClient.prisma;
 
   const profile = await prisma.profile.findFirst(Eagers.profile);
@@ -4744,6 +4842,8 @@ export async function benchUserPlayer(params: {
       starter: false,
       transferListed: true,
       contractBenchStartedAt: now,
+      performanceReviewLastAt: now,
+      ...(performance ? { performanceReviewLastScore: performance.performanceScore } : {}),
     },
   });
   await closeOpenCareerStints(prisma, playerId, now);
@@ -4787,16 +4887,6 @@ export async function benchUserPlayer(params: {
 
   const tierName = getTeamTierName(team.tier);
 
-  let kd = 1;
-  let matchesPlayed = 0;
-  try {
-    const leagueRecent = await LeagueStats.computeLeagueLifetimeStats(teamId, playerId, 30);
-    kd = leagueRecent.kdRatio ?? 1;
-    matchesPlayed = leagueRecent.matchesPlayed ?? 0;
-  } catch (_) {
-    // If stats fail, email still sends with defaults.
-  }
-
   const standingScore = await computeTeamStandingScore({ ...profile, teamId });
   const formScore = await computeTeamFormScore({ ...profile, teamId }, 5);
 
@@ -4807,44 +4897,171 @@ export async function benchUserPlayer(params: {
       (p) => p.role === Constants.PersonaRole.MANAGER || p.role === Constants.PersonaRole.ASSISTANT,
     ) ?? team.personas[0];
 
-  const kdFmt = Number.isFinite(kd) ? Number(kd).toFixed(2) : '1.00';
-
-  if (!suppressEmail && persona && (locale.templates as any).PlayerBenched) {
-    await sendEmail(
-      Sqrl.render((locale.templates as any).PlayerBenched.SUBJECT, {
-        profile,
-        team,
-      }),
-      Sqrl.render((locale.templates as any).PlayerBenched.CONTENT, {
-        profile,
-        team,
-        tierName,
-        kd: kdFmt,
-      }),
+  if (!suppressEmail && persona && (performance || (locale.templates as any).PlayerBenched)) {
+    const coachMessage = performance
+      ? getPerformanceCoachMessage({
+          context: 'performance-benching',
+          profile,
+          team,
+          coach: persona,
+          evaluation: performance,
+          poorReviewCount: profile.player?.performanceReviewPoorStreak ?? 0,
+          now,
+        })
+      : null;
+    const email = await sendEmail(
+      coachMessage?.subject ??
+        Sqrl.render((locale.templates as any).PlayerBenched.SUBJECT, { profile, team }),
+      coachMessage?.content ??
+        Sqrl.render((locale.templates as any).PlayerBenched.CONTENT, {
+          profile,
+          team,
+          tierName,
+          rating: 'N/A',
+          maps: 0,
+          matches: 0,
+          actualWinRate: 'N/A',
+          expectedWinRate: 'N/A',
+          performanceScore: 'N/A',
+        }),
       persona,
       now,
-      true,
+      false,
     );
+    setTimeout(() => {
+      WindowManager.get(Constants.WindowIdentifier.Main, false)?.webContents.send(
+        Constants.IPCRoute.EMAILS_NEW,
+        email,
+      );
+    }, 7_500);
   }
 
   const refreshedProfile = await prisma.profile.findFirst(Eagers.profile);
   const mainWindow = WindowManager.get(Constants.WindowIdentifier.Main, false)?.webContents;
   if (mainWindow && refreshedProfile) {
     mainWindow.send(Constants.IPCRoute.PROFILES_CURRENT, refreshedProfile);
+    mainWindow.send(Constants.IPCRoute.WINDOW_SEND, {
+      target: '/benched-reveal',
+      payload: { teamName: team.name, teamBlazon: team.blazon },
+    });
   }
 
   Engine.Runtime.Instance.log.info(
-    'benchUserPlayer: playerId=%d teamId=%d tier=%s kd=%s standing=%s form=%s reason=%s',
+    'benchUserPlayer: playerId=%d teamId=%d tier=%s rating=%s score=%s standing=%s form=%s reason=%s',
     playerId,
     teamId,
     tierName,
-    Number(kd).toFixed(2),
+    performance?.rating?.toFixed(2) ?? 'N/A',
+    performance?.performanceScore.toFixed(3) ?? 'N/A',
     Number(standingScore).toFixed(2),
     Number(formScore).toFixed(2),
     reason ?? '',
   );
 
   return Promise.resolve();
+}
+
+async function notifyUserBenchedByRosterMove(params: {
+  teamId: number;
+  playerId: number;
+  replacementPlayerId: number;
+  now: Date;
+}) {
+  const { teamId, playerId, replacementPlayerId, now } = params;
+  const prisma = DatabaseClient.prisma;
+  const [profile, team, starterStint, player, replacement] = await Promise.all([
+    prisma.profile.findFirst(Eagers.profile),
+    prisma.team.findUnique({ where: { id: teamId }, include: { personas: true } }),
+    prisma.careerStint.findFirst({
+      where: { playerId, teamId, starter: true, endedAt: { not: null } },
+      orderBy: { endedAt: 'desc' },
+      select: { startedAt: true },
+    }),
+    prisma.player.findUnique({
+      where: { id: playerId },
+      select: { role: true, performanceReviewPoorStreak: true },
+    }),
+    prisma.player.findUnique({
+      where: { id: replacementPlayerId },
+      select: { name: true, role: true },
+    }),
+  ]);
+  if (!profile || profile.playerId !== playerId || profile.teamId !== teamId || !team || !player) {
+    return;
+  }
+
+  const performance = await evaluateUserPerformance({
+    playerId,
+    teamId,
+    role: player.role,
+    since: starterStint?.startedAt,
+  });
+  await prisma.player.update({
+    where: { id: playerId },
+    data: {
+      contractBenchStartedAt: now,
+      performanceReviewLastAt: now,
+      performanceReviewLastScore: performance.performanceScore,
+    },
+  });
+
+  const futureMatches = await prisma.match.findMany({
+    where: { date: { gte: now.toISOString() }, competitors: { some: { teamId } } },
+    select: { id: true },
+  });
+  const matchIds = futureMatches.map((match) => String(match.id));
+  if (matchIds.length) {
+    await prisma.calendar.updateMany({
+      where: {
+        payload: { in: matchIds },
+        date: { gte: now.toISOString() },
+        type: Constants.CalendarEntry.MATCHDAY_USER,
+      },
+      data: { type: Constants.CalendarEntry.MATCHDAY_NPC },
+    });
+  }
+
+  const persona =
+    team.personas.find(
+      (item) =>
+        item.role === Constants.PersonaRole.MANAGER ||
+        item.role === Constants.PersonaRole.ASSISTANT,
+    ) ?? team.personas[0];
+  if (persona) {
+    const coachMessage = getPerformanceCoachMessage({
+      context: 'replacement-benching',
+      profile,
+      team,
+      coach: persona,
+      evaluation: performance,
+      poorReviewCount: player.performanceReviewPoorStreak ?? 0,
+      replacement,
+      now,
+    });
+    const email = await sendEmail(
+      coachMessage.subject,
+      coachMessage.content,
+      persona,
+      now,
+      false,
+    );
+    setTimeout(() => {
+      WindowManager.get(Constants.WindowIdentifier.Main, false)?.webContents.send(
+        Constants.IPCRoute.EMAILS_NEW,
+        email,
+      );
+    }, 7_500);
+  }
+
+  const refreshedProfile = await prisma.profile.findFirst(Eagers.profile);
+  const mainWindow = WindowManager.get(Constants.WindowIdentifier.Main, false)?.webContents;
+  if (mainWindow && refreshedProfile) {
+    mainWindow.send(Constants.IPCRoute.PROFILES_CURRENT, refreshedProfile);
+    mainWindow.send(Constants.IPCRoute.WINDOW_SEND, {
+      target: '/benched-reveal',
+      payload: { teamName: team.name, teamBlazon: team.blazon },
+    });
+  }
 }
 
 /**
@@ -5768,7 +5985,7 @@ async function schedulePlayerScoutingCheck(
 }
 
 /**
- * Weekly contract review (bench + kick) for the user player.
+ * Weekly role-aware performance review for the user player.
  *
  * Payload: playerId (stringified)
  */
@@ -5793,6 +6010,34 @@ async function schedulePlayerContractReview(
       payload,
     },
   });
+}
+
+async function sendUserPerformanceWarning(params: {
+  profile: any;
+  evaluation: UserPerformanceEvaluation;
+  review: UserPerformanceReview;
+  now: Date;
+}) {
+  const { profile, evaluation, review, now } = params;
+  const team = profile.team;
+  const persona =
+    team?.personas?.find(
+      (item: any) =>
+        item.role === Constants.PersonaRole.MANAGER ||
+        item.role === Constants.PersonaRole.ASSISTANT,
+    ) ?? team?.personas?.[0];
+  if (!team || !persona || review.warningLevel === 0) return;
+
+  const coachMessage = getPerformanceCoachMessage({
+    context: review.warningLevel === 1 ? 'initial-warning' : 'final-warning',
+    profile,
+    team,
+    coach: persona,
+    evaluation,
+    poorReviewCount: review.poorStreak,
+    now,
+  });
+  await sendEmail(coachMessage.subject, coachMessage.content, persona, now, true);
 }
 
 export async function onPlayerContractReview(entry: Calendar) {
@@ -5820,6 +6065,9 @@ export async function onPlayerContractReview(entry: Calendar) {
       teamId: true,
       starter: true,
       transferListed: true,
+      role: true,
+      performanceReviewPoorStreak: true,
+      performanceReviewLastAt: true,
     },
   });
 
@@ -5828,173 +6076,109 @@ export async function onPlayerContractReview(entry: Calendar) {
   // Safety: ensure we're still evaluating the same team context
   if (userPlayer.teamId !== teamId) return Promise.resolve();
 
-  // If already benched/transfer-listed, do NOT bench again
-  const isBenched = userPlayer.transferListed === true;
-
-  // Tier slug from team tier idx
-  const tierSlug = getTeamTierSlug(profile.team.tier);
-  if (!tierSlug) {
-    Engine.Runtime.Instance.log.warn(
-      'onPlayerContractReview: could not resolve tierSlug (team.tier=%s). Skipping.',
-      String(profile.team.tier),
-    );
-    // still reschedule
-    const nextDate = addDays(now, 7);
-    await schedulePlayerContractReview(prisma, nextDate, playerId);
-    return Promise.resolve();
-  }
+  // If already benched/transfer-listed, do not review or send repeated messages.
+  const isBenched = !userPlayer.starter || userPlayer.transferListed === true;
+  if (isBenched) return Promise.resolve();
 
   // Load active stint (contract start proxy)
   const activeStint = await prisma.careerStint.findFirst({
     where: { playerId, endedAt: null },
     orderBy: { startedAt: 'desc' },
-    select: { startedAt: true, teamId: true, tier: true },
+    select: { startedAt: true },
   });
 
-  // If we cannot find an active stint, we still can run logic but we lose the kick window condition.
+  // The stint start is both the evidence boundary and the new-signing grace-period boundary.
   const contractStart = activeStint?.startedAt ?? now;
   const daysInContract = differenceInDays(now, contractStart);
-
-  // League stats for the last 30 league matches
-  let kd = 0;
-  let matchesPlayed = 0;
-  try {
-    const leagueRecent = await LeagueStats.computeLeagueLifetimeStats(
-      teamId,
-      playerId,
-      30,
-      contractStart,
-    );
-    kd = leagueRecent.kdRatio ?? 0;
-    matchesPlayed = leagueRecent.matchesPlayed ?? 0;
-  } catch (e) {
-    Engine.Runtime.Instance.log.warn(
-      'onPlayerContractReview: failed to compute league stats (teamId=%d playerId=%d).',
-      teamId,
-      playerId,
-    );
-  }
-
-  // Team context scores
-  const standingScore = await computeTeamStandingScore(profile);
-  const formScore = await computeTeamFormScore(profile, 5);
-
-  // Settings
-  const S = Constants.PlayerContractSettings;
-
-  const benchMinMatches = S.BENCH_MIN_LEAGUE_MATCHES;
-  const kickWindowDays = S.KICK_WINDOW_DAYS;
-  const kickMinMatches = S.KICK_MIN_LEAGUE_MATCHES;
-  const benchKdMin = (S.BENCH_KD_MIN_BY_TIER as Record<string, number>)[tierSlug];
-  const benchBasePbx = (S.BENCH_PBX_BY_TIER as Record<string, number>)[tierSlug];
-
-  const kickKdMax = (S.KICK_KD_MAX_BY_TIER as Record<string, number>)[tierSlug];
-  const kickBasePbx = (S.KICK_PBX_BY_TIER as Record<string, number>)[tierSlug];
-
-  // Probability shaping based on form: (1 + (0.5 - formScore)) => [~0.5..~1.5] if formScore in [0..1]
-  const formMult = 1 + (0.5 - formScore);
-
-  Engine.Runtime.Instance.log.debug(
-    `onPlayerContractReview: teamId=${teamId} tier=${tierSlug} daysInContract=${daysInContract} ` +
-      `kd=${kd.toFixed(2)} matches=${matchesPlayed} standing=${standingScore.toFixed(2)} form=${formScore.toFixed(2)}`,
-  );
-
-  // Off-season / inactivity block: require at least 3 matches in the last 30 days
-  const reviewMinRecentMatches = S.REVIEW_MIN_MATCHES_LAST_30_DAYS ?? 3;
-
-  // Use a true last-30-days window (optionally clamped to contractStart)
-  const since30d = subDays(now, 30);
-  const activitySince = contractStart > since30d ? contractStart : since30d;
-
-  let matchesPlayed30d = 0;
-  try {
-    matchesPlayed30d = await prisma.match.count({
-      where: {
-        status: Constants.MatchStatus.COMPLETED,
-        competitionId: { not: null },
-        date: { gte: activitySince.toISOString() },
-        competitors: { some: { teamId } },
-        events: {
-          some: {
-            OR: [{ attackerId: playerId }, { victimId: playerId }, { assistId: playerId }],
-          },
+  const newOfficialMatches = userPlayer.performanceReviewLastAt
+    ? await prisma.match.count({
+        where: {
+          status: Constants.MatchStatus.COMPLETED,
+          competitionId: { not: null },
+          matchType: { not: 'FACEIT_PUG' },
+          date: { gt: userPlayer.performanceReviewLastAt.toISOString() },
+          players: { some: { id: playerId } },
+          competitors: { some: { teamId } },
         },
-      },
-    });
-  } catch (_) {
-    matchesPlayed30d = 0;
-  }
-  const hasRecentActivity = matchesPlayed30d >= reviewMinRecentMatches;
+      })
+    : 1;
 
-  if (!hasRecentActivity) {
+  if (daysInContract >= USER_PERFORMANCE_SETTINGS.graceDays && newOfficialMatches > 0) {
+    const evaluation = await evaluateUserPerformance({
+      playerId,
+      teamId,
+      role: userPlayer.role,
+      since: contractStart,
+    });
+    const review = reviewUserPerformance(
+      evaluation,
+      userPlayer.performanceReviewPoorStreak ?? 0,
+    );
+
+    if (evaluation.hasEnoughEvidence) {
+      await prisma.player.update({
+        where: { id: playerId },
+        data: {
+          performanceReviewPoorStreak: review.poorStreak,
+          performanceReviewLastScore: evaluation.performanceScore,
+          performanceReviewLastAt: now,
+        },
+      });
+    }
+
     Engine.Runtime.Instance.log.debug(
-      'onPlayerContractReview: skipping kick/bench; only %d user-played matches in last 30 days (min=%d).',
-      matchesPlayed30d,
-      reviewMinRecentMatches,
+      'User performance review: teamId=%d playerId=%d role=%s rating=%s maps=%d matches=%d actual=%s expected=%s score=%s streak=%d benchChance=%d',
+      teamId,
+      playerId,
+      evaluation.role,
+      evaluation.rating?.toFixed(2) ?? 'N/A',
+      evaluation.maps,
+      evaluation.matches,
+      evaluation.actualWinRate?.toFixed(3) ?? 'N/A',
+      evaluation.expectedWinRate?.toFixed(3) ?? 'N/A',
+      evaluation.performanceScore.toFixed(3),
+      review.poorStreak,
+      review.benchChance,
+    );
+
+    if (
+      evaluation.hasEnoughEvidence &&
+      !review.benchEligible &&
+      review.poorStreak > review.previousPoorStreak &&
+      review.poorStreak <= 2
+    ) {
+      await sendUserPerformanceWarning({ profile, evaluation, review, now });
+    }
+
+    if (review.benchEligible && Chance.rollD2(review.benchChance)) {
+      await benchUserPlayer({
+        teamId,
+        playerId,
+        now,
+        performance: evaluation,
+        reason: `Role-aware performance score ${evaluation.performanceScore.toFixed(3)} after ${evaluation.maps} maps and ${evaluation.matches} matches; poor review streak ${review.poorStreak}.`,
+      });
+    }
+  } else if (daysInContract < USER_PERFORMANCE_SETTINGS.graceDays) {
+    Engine.Runtime.Instance.log.debug(
+      'User performance review skipped during %d-day new-contract grace period (day %d).',
+      USER_PERFORMANCE_SETTINGS.graceDays,
+      daysInContract,
     );
   } else {
-    // Kick logic
-    const inKickWindow = daysInContract <= kickWindowDays;
-    const eligibleForKick =
-      !isBenched && inKickWindow && matchesPlayed >= kickMinMatches && kd <= kickKdMax;
-
-    if (eligibleForKick) {
-      let pbx = kickBasePbx * formMult;
-      pbx = Math.max(1, Math.min(95, Math.round(pbx)));
-
-      Engine.Runtime.Instance.log.debug(
-        `onPlayerContractReview: kick check eligible (kd<=${kickKdMax.toFixed(
-          2,
-        )}, matches>=${kickMinMatches}, days<=${kickWindowDays}). pbx=${pbx}`,
-      );
-
-      if (Chance.rollD2(pbx)) {
-        await kickUserPlayer({
-          teamId,
-          playerId,
-          now,
-          reason: `Performance below standard (KD ${kd.toFixed(
-            2,
-          )} <= ${kickKdMax.toFixed(2)}) within first ${kickWindowDays} days. Form=${formScore.toFixed(
-            2,
-          )}.`,
-        });
-
-        return Promise.resolve();
-      }
-    }
-
-    // Bench logic
-    const eligibleForBench = !isBenched && matchesPlayed >= benchMinMatches && kd < benchKdMin;
-
-    if (eligibleForBench) {
-      let pbx = benchBasePbx * formMult;
-      pbx = Math.max(1, Math.min(95, Math.round(pbx)));
-
-      Engine.Runtime.Instance.log.debug(
-        'onPlayerContractReview: bench check eligible (kd<%.2f, matches>=%d). pbx=%d',
-        benchKdMin,
-        benchMinMatches,
-        pbx,
-      );
-
-      if (Chance.rollD2(pbx)) {
-        await benchUserPlayer({
-          teamId,
-          playerId,
-          now,
-          reason: `Underperforming (KD ${kd.toFixed(2)} < ${benchKdMin.toFixed(
-            2,
-          )}) after ${matchesPlayed} matches. Form=${formScore.toFixed(2)}.`,
-        });
-        // Continue through to reschedule (bench does not remove contract)
-      }
-    }
+    Engine.Runtime.Instance.log.debug(
+      'User performance review skipped because no new official match was played since the previous review.',
+    );
   }
 
   // Reschedule weekly review if still on a team
   const freshProfile = await prisma.profile.findFirst(Eagers.profile);
-  if (freshProfile?.playerId === playerId && freshProfile.teamId) {
+  if (
+    freshProfile?.playerId === playerId &&
+    freshProfile.teamId &&
+    freshProfile.player?.starter &&
+    !freshProfile.player.transferListed
+  ) {
     const nextDate = addDays(now, 7);
     await schedulePlayerContractReview(prisma, nextDate, playerId);
   }
@@ -11942,7 +12126,12 @@ async function moveNpcPlayerInTransaction(
     }
     await tx.player.update({
       where: { id: victim.id },
-      data: { starter: false, transferListed: true, lastOfferAt: date },
+      data: {
+        starter: false,
+        transferListed: true,
+        lastOfferAt: date,
+        ...(victim.userControlled ? { contractBenchStartedAt: date } : {}),
+      },
     });
     const victimStints = await tx.careerStint.findMany({
       where: { playerId: victim.id, endedAt: null },
@@ -12040,7 +12229,22 @@ async function moveNpcPlayerAtomic(params: {
 }) {
   const prisma = DatabaseClient.prisma;
   try {
-    return await prisma.$transaction((tx) => moveNpcPlayerInTransaction(tx, params));
+    const moved = await prisma.$transaction((tx) => moveNpcPlayerInTransaction(tx, params));
+    if (moved && params.victimId != null) {
+      const victim = await prisma.player.findUnique({
+        where: { id: params.victimId },
+        select: { userControlled: true },
+      });
+      if (victim?.userControlled) {
+        await notifyUserBenchedByRosterMove({
+          teamId: params.targetTeam.id,
+          playerId: params.victimId,
+          replacementPlayerId: params.playerId,
+          now: params.date,
+        });
+      }
+    }
+    return moved;
   } catch (error) {
     Engine.Runtime.Instance.log.debug(
       'NPC roster move skipped for player %d: %s',
@@ -12450,41 +12654,35 @@ async function isUserBenchWorthyForReplacement(params: {
   const playerId = profile?.playerId;
   if (!playerId || !teamId || profile?.teamId !== teamId) return false;
 
-  const teamTier =
-    profile?.teamId === teamId
-      ? profile?.team?.tier
-      : (
-          await DatabaseClient.prisma.team.findFirst({
-            where: { id: teamId },
-            select: { tier: true },
-          })
-        )?.tier;
-
-  const tierSlug = getTeamTierSlug(teamTier);
-  if (!tierSlug) return false;
-
-  const S = Constants.PlayerContractSettings;
-  const benchMinMatches = S.BENCH_MIN_LEAGUE_MATCHES;
-  const benchKdMin = (S.BENCH_KD_MIN_BY_TIER as Record<string, number>)[tierSlug];
-
   const activeStint = await DatabaseClient.prisma.careerStint.findFirst({
     where: { playerId, endedAt: null, teamId },
     orderBy: { startedAt: 'desc' },
     select: { startedAt: true },
   });
-  const contractStart = activeStint?.startedAt ?? subDays(now, 365);
+  if (
+    !activeStint ||
+    differenceInDays(now, activeStint.startedAt) < USER_PERFORMANCE_SETTINGS.graceDays
+  ) {
+    return false;
+  }
+
+  const player = await DatabaseClient.prisma.player.findUnique({
+    where: { id: playerId },
+    select: { role: true, performanceReviewPoorStreak: true },
+  });
+  if (!player) return false;
 
   try {
-    const leagueRecent = await LeagueStats.computeLeagueLifetimeStats(
+    const evaluation = await evaluateUserPerformance({
       teamId,
       playerId,
-      30,
-      contractStart,
-    );
-
-    const kd = leagueRecent.kdRatio ?? 0;
-    const matchesPlayed = leagueRecent.matchesPlayed ?? 0;
-    return matchesPlayed >= benchMinMatches && kd < benchKdMin;
+      role: player.role,
+      since: activeStint.startedAt,
+    });
+    return getUserPerformanceBenchEligibility(
+      evaluation,
+      player.performanceReviewPoorStreak ?? 0,
+    ).benchEligible;
   } catch (_) {
     return false;
   }
@@ -12534,11 +12732,18 @@ async function selectBenchVictim(params: {
   // Hard rule for snipers: bench a starter sniper so teams don't field two starter snipers.
   if (isSniperRole(incomingRole)) {
     if (isUserStarter && isSniperRole(userRole)) {
-      return userPlayer;
+      const benchWorthy = await isUserBenchWorthyForReplacement({
+        profile,
+        teamId,
+        now: now ?? new Date(),
+      });
+      if (benchWorthy) return userPlayer;
     }
 
     const starterSnipers = teamPlayers
-      .filter((p) => p.starter && p.id !== incomingPlayerId && isSniperRole(p.role))
+      .filter(
+        (p) => p.starter && !p.userControlled && p.id !== incomingPlayerId && isSniperRole(p.role),
+      )
       .sort((a, b) => (a.xp ?? 0) - (b.xp ?? 0));
 
     return starterSnipers[0] ?? null;
@@ -12554,9 +12759,7 @@ async function selectBenchVictim(params: {
       teamId,
       now: now ?? new Date(),
     });
-    const shouldBenchUser = benchWorthy || Chance.rollD2(5);
-
-    if (shouldBenchUser) {
+    if (benchWorthy) {
       return userPlayer;
     }
 
@@ -12568,7 +12771,9 @@ async function selectBenchVictim(params: {
       return npcStarters[0];
     }
 
-    return userPlayer;
+    // A transfer is not allowed to bypass the user's performance-review
+    // protection merely because no NPC of the same role is available.
+    return null;
   }
 
   // Hard rule for riflers: rifler must replace rifler.
