@@ -129,7 +129,9 @@ export const data: Array<LeagueSeedData> = [
         name: 'RMR Open Qualifier #2 AS',
         slug: Constants.TierSlug.MAJOR_ASIA_OPEN_QUALIFIER_2,
         size: 60,
-        triggerOffsetDays: 3,
+        // OQ #1 now stops once both RMR berths are decided. Preserve the
+        // canonical start date by keeping its former seeding-final day idle.
+        triggerOffsetDays: 4,
       },
       {
         name: 'RMR Open Qualifier #1 (CN)',
@@ -153,14 +155,16 @@ export const data: Array<LeagueSeedData> = [
         name: 'RMR Open Qualifier #2 (AM)',
         slug: Constants.TierSlug.MAJOR_AMERICAS_OPEN_QUALIFIER_2,
         size: 98,
-        triggerOffsetDays: 2,
+        // Four berths are decided two rounds before the old bracket final.
+        triggerOffsetDays: 4,
         triggerTierSlug: Constants.TierSlug.MAJOR_AMERICAS_RMR,
       },
       {
         name: 'RMR Americas',
         slug: Constants.TierSlug.MAJOR_AMERICAS_RMR,
         size: 16,
-        triggerOffsetDays: 89,
+        // OQ #2 also omits two seeding rounds; retain the canonical RMR date.
+        triggerOffsetDays: 91,
         triggerTierSlug: Constants.TierSlug.MAJOR_CHALLENGERS_STAGE,
         lan: true,
       },
@@ -174,28 +178,29 @@ export const data: Array<LeagueSeedData> = [
         name: 'RMR Open Qualifier #2 (EU)',
         slug: Constants.TierSlug.MAJOR_EUROPE_OPEN_QUALIFIER_2,
         size: 90,
-        triggerOffsetDays: 2,
+        triggerOffsetDays: 4,
         triggerTierSlug: Constants.TierSlug.MAJOR_EUROPE_OPEN_QUALIFIER_3,
       },
       {
         name: 'RMR Open Qualifier #3 (EU)',
         slug: Constants.TierSlug.MAJOR_EUROPE_OPEN_QUALIFIER_3,
         size: 86,
-        triggerOffsetDays: 2,
+        triggerOffsetDays: 4,
         triggerTierSlug: Constants.TierSlug.MAJOR_EUROPE_OPEN_QUALIFIER_4,
       },
       {
         name: 'RMR Open Qualifier #4 (EU)',
         slug: Constants.TierSlug.MAJOR_EUROPE_OPEN_QUALIFIER_4,
         size: 82,
-        triggerOffsetDays: 2,
+        triggerOffsetDays: 4,
         triggerTierSlug: Constants.TierSlug.MAJOR_EUROPE_RMR_A,
       },
       {
         name: 'RMR Europe A',
         slug: Constants.TierSlug.MAJOR_EUROPE_RMR_A,
         size: 16,
-        triggerOffsetDays: 71,
+        // OQ #4 omits its two seeding rounds; retain the canonical RMR date.
+        triggerOffsetDays: 73,
         triggerTierSlug: Constants.TierSlug.MAJOR_CHALLENGERS_STAGE,
         lan: true,
       },
@@ -203,7 +208,7 @@ export const data: Array<LeagueSeedData> = [
         name: 'RMR Europe B',
         slug: Constants.TierSlug.MAJOR_EUROPE_RMR_B,
         size: 16,
-        triggerOffsetDays: 71,
+        triggerOffsetDays: 73,
         triggerTierSlug: Constants.TierSlug.MAJOR_CHALLENGERS_STAGE,
         lan: true,
       },
