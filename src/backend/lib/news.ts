@@ -16,6 +16,7 @@ import { MatchReportPlayer } from './news-match-report';
 import { backfillMissingMatchPlayerGameStats } from './match-player-game-stats';
 import { getNationalTeamReference } from './news-team-nationality';
 import { buildEventFinalArticle } from './news-event-final';
+import { buildMajorDailyArticle, MajorDailyMatch, MajorStage } from './news-major';
 
 const PROTOTYPE_EVENT_PREFIX = 'prototype-news';
 const AUTO_EVENT_PREFIX = 'auto-news';
@@ -1632,6 +1633,17 @@ const FINAL_ONLY_EVENT_CONFIGS = [
 
 const FINAL_ONLY_EVENT_TIER_SLUGS = FINAL_ONLY_EVENT_CONFIGS.map((event) => event.tierSlug);
 
+const MAJOR_STAGE_CONFIGS: Array<{
+  stage: MajorStage;
+  tierSlug: Constants.TierSlug;
+}> = [
+  { stage: 'challengers', tierSlug: Constants.TierSlug.MAJOR_CHALLENGERS_STAGE },
+  { stage: 'legends', tierSlug: Constants.TierSlug.MAJOR_LEGENDS_STAGE },
+  { stage: 'champions', tierSlug: Constants.TierSlug.MAJOR_CHAMPIONS_STAGE },
+];
+
+const MAJOR_STAGE_TIER_SLUGS = MAJOR_STAGE_CONFIGS.map((stage) => stage.tierSlug);
+
 async function getCompletedFinalOnlyEventMatches(date: Date): Promise<MatchSeed[]> {
   return DatabaseClient.prisma.match.findMany({
     include: {
@@ -1658,6 +1670,33 @@ async function getCompletedFinalOnlyEventMatches(date: Date): Promise<MatchSeed[
         status: Constants.CompetitionStatus.COMPLETED,
         tier: { slug: { in: FINAL_ONLY_EVENT_TIER_SLUGS } },
       },
+    },
+  });
+}
+
+async function getCompletedMajorStageMatches(date: Date): Promise<MatchSeed[]> {
+  return DatabaseClient.prisma.match.findMany({
+    include: {
+      competition: {
+        include: {
+          competitors: { include: { team: { include: { country: true } } } },
+          federation: true,
+          tier: { include: { league: true } },
+        },
+      },
+      competitors: { include: { team: { include: { country: true } } } },
+      games: {
+        include: { teams: true },
+        orderBy: [{ num: 'asc' }, { id: 'asc' }],
+      },
+    },
+    orderBy: [{ date: 'asc' }, { id: 'asc' }],
+    take: 24,
+    where: {
+      date: { gte: startOfDay(date), lte: endOfDay(date) },
+      matchType: { not: 'FACEIT_PUG' },
+      status: Constants.MatchStatus.COMPLETED,
+      competition: { tier: { slug: { in: MAJOR_STAGE_TIER_SLUGS } } },
     },
   });
 }
@@ -1775,6 +1814,7 @@ export async function hasAutomaticItemsDue(date: Date) {
     blastFinalsMatch,
     iemEventMatch,
     finalOnlyEventMatch,
+    majorStageMatch,
   ] = await Promise.all([
     DatabaseClient.prisma.transfer.findFirst({
       where: {
@@ -1839,6 +1879,14 @@ export async function hasAutomaticItemsDue(date: Date) {
       },
       select: { id: true },
     }),
+    DatabaseClient.prisma.match.findFirst({
+      where: {
+        date: { gte: from, lte: to },
+        status: Constants.MatchStatus.COMPLETED,
+        competition: { tier: { slug: { in: MAJOR_STAGE_TIER_SLUGS } } },
+      },
+      select: { id: true },
+    }),
   ]);
 
   return Boolean(
@@ -1847,7 +1895,8 @@ export async function hasAutomaticItemsDue(date: Date) {
       eseaMainFinal ||
       blastFinalsMatch ||
       iemEventMatch ||
-      finalOnlyEventMatch,
+      finalOnlyEventMatch ||
+      majorStageMatch,
   );
 }
 
@@ -5260,7 +5309,6 @@ async function buildFinalOnlyEventDrafts(matches: MatchSeed[], publishedAt: Date
             organizer: competition.organizer,
           }),
           flagCode: getCompetitionFlagCode(competition),
-          goldenArticle: true,
           hideArticleImage: true,
           matchId: finalMatch.id,
           matchIds: [finalMatch.id],
@@ -5269,6 +5317,111 @@ async function buildFinalOnlyEventDrafts(matches: MatchSeed[], publishedAt: Date
           ),
           showMatchPanel: true,
           teamIds: [champion.teamId, runnerUp.teamId].filter(Boolean),
+        },
+        publishedAt,
+      });
+    }
+  }
+
+  return drafts;
+}
+
+async function buildMajorDailyDrafts(matches: MatchSeed[], publishedAt: Date) {
+  const drafts: NewsDraft[] = [];
+  const dayStart = startOfDay(publishedAt);
+  const dayEnd = endOfDay(publishedAt);
+
+  for (const config of MAJOR_STAGE_CONFIGS) {
+    const stageMatches = matches.filter(
+      (match) => match.competition?.tier.slug === config.tierSlug,
+    );
+    const byCompetition = new Map<number, MatchSeed[]>();
+    for (const match of stageMatches) {
+      byCompetition.set(match.competitionId!, [
+        ...(byCompetition.get(match.competitionId!) || []),
+        match,
+      ]);
+    }
+
+    for (const competitionMatches of byCompetition.values()) {
+      const competition = competitionMatches[0].competition;
+      const incomplete = await DatabaseClient.prisma.match.count({
+        where: {
+          competitionId: competition.id,
+          date: { gte: dayStart, lte: dayEnd },
+          status: { not: Constants.MatchStatus.COMPLETED },
+        },
+      });
+      if (incomplete) continue;
+
+      const playerReports = await getBlastFinalsPlayerReports(competitionMatches);
+      const recordByTeamId = new Map(
+        competition.competitors.map((entry) => [
+          entry.teamId,
+          { wins: entry.win || 0, losses: entry.loss || 0 },
+        ]),
+      );
+      const dailyMatches = competitionMatches
+        .map((match) => {
+          const report = toBlastFinalsDailyMatch(match, playerReports.get(match.id) || []);
+          if (!report) return null;
+          return {
+            ...report,
+            round: match.round || 0,
+            roundLabel: Util.getMatchRoundLabel(match),
+            winnerRecord: recordByTeamId.get(report.winner.id),
+            loserRecord: recordByTeamId.get(report.loser.id),
+          } as MajorDailyMatch;
+        })
+        .filter(Boolean) as MajorDailyMatch[];
+      if (!dailyMatches.length) continue;
+
+      const city = Util.getCompetitionHostingLocationCity(competition.location) || '';
+      const eventName = [
+        Util.getMajorEventDisplayName(competition.location, competition.organizer),
+        getCompetitionYear(competition),
+      ]
+        .filter(Boolean)
+        .join(' ');
+      const article = buildMajorDailyArticle({
+        competition: { id: competition.id, name: eventName, city },
+        stage: config.stage,
+        stageComplete: competition.status === Constants.CompetitionStatus.COMPLETED,
+        matches: dailyMatches,
+      });
+      const grandFinal = dailyMatches.some((match) => {
+        const label = match.roundLabel.toLowerCase();
+        return config.stage === 'champions' && (label.includes('grand final') || label === 'final');
+      });
+      const logo = getCompetitionLogo(competition);
+      drafts.push({
+        type: 'ARTICLE',
+        topic: 'COMPETITIONS',
+        ...article,
+        image: logo,
+        priority: grandFinal ? 96 : 91,
+        eventKey: `${AUTO_EVENT_PREFIX}:major-${config.stage}-daily:${competition.id}:${format(publishedAt, 'yyyy-MM-dd')}`,
+        payload: {
+          competitionId: competition.id,
+          competitionLogo: logo,
+          dashboardThumbnail: Util.getCompetitionThumbnail({
+            tierSlug: competition.tier.slug,
+            federationSlug: competition.federation.slug,
+            organizer: competition.organizer,
+          }),
+          flagCode: getCompetitionFlagCode(competition),
+          goldenArticle: grandFinal,
+          hideArticleImage: true,
+          matchIds: dailyMatches.map((match) => match.id),
+          relatedTeams: uniqueRelatedEntities(
+            competitionMatches.flatMap((match) =>
+              match.competitors.map((entry) => toRelatedTeam(entry.team)),
+            ),
+          ).filter(Boolean),
+          showMatchPanel: true,
+          teamIds: uniqueRelatedEntities(
+            competitionMatches.flatMap((match) => match.competitors.map((entry) => entry.team)),
+          ).map((team) => team.id),
         },
         publishedAt,
       });
@@ -8134,6 +8287,7 @@ export async function generateAutomaticItems(date?: Date) {
   // into a third playoff record, so load the event stages independently too.
   const completedIemEventMatches = await getCompletedIemEventMatches(publishedAt);
   const completedFinalOnlyEventMatches = await getCompletedFinalOnlyEventMatches(publishedAt);
+  const completedMajorStageMatches = await getCompletedMajorStageMatches(publishedAt);
 
   const transfers = await getCompletedTransfersForNews();
   const allMvps = includeStatistics ? await findCompetitionMvps({}) : [];
@@ -8193,6 +8347,7 @@ export async function generateAutomaticItems(date?: Date) {
     completedFinalOnlyEventMatches,
     publishedAt,
   );
+  const majorDailyDrafts = await buildMajorDailyDrafts(completedMajorStageMatches, publishedAt);
   const rmrOpenQualifiersConcludedDraft = await buildRmrOpenQualifiersConcludedDraft(
     profile.season || 0,
     publishedAt,
@@ -8206,6 +8361,7 @@ export async function generateAutomaticItems(date?: Date) {
       ...blastFinalsDailyDrafts,
       ...iemEventDailyDrafts,
       ...finalOnlyEventDrafts,
+      ...majorDailyDrafts,
       topPlayersOfYearDraft,
       rmrOpenQualifiersConcludedDraft,
     ].filter(Boolean),

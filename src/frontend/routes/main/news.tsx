@@ -1344,6 +1344,7 @@ function NewsBody(props: { body: string; headline: string; item?: NewsItem }) {
       );
     },
     h1: () => null,
+    h2: ({ children }) => <h2 className="mb-2.5">{children}</h2>,
     strong: ({ children }) => <strong className="text-base-content font-black">{children}</strong>,
     blockquote: ({ children }) => (
       <blockquote className="border-primary/60 bg-base-200/50 my-2 border-l-4 px-4 py-3 text-base italic">
