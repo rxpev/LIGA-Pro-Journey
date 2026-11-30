@@ -1,0 +1,26 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1000 1000" role="img" aria-labelledby="title desc">
+  <title id="title">ESL Challenger</title>
+  <desc id="desc">Green and black ESL Challenger event thumbnail</desc>
+  <defs>
+    <linearGradient id="background" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#07110f"/>
+      <stop offset="0.55" stop-color="#10251b"/>
+      <stop offset="1" stop-color="#07100e"/>
+    </linearGradient>
+    <radialGradient id="glow" cx="50%" cy="42%" r="58%">
+      <stop offset="0" stop-color="#62f26f" stop-opacity=".42"/>
+      <stop offset="1" stop-color="#62f26f" stop-opacity="0"/>
+    </radialGradient>
+  </defs>
+  <rect width="1000" height="1000" fill="url(#background)"/>
+  <rect width="1000" height="1000" fill="url(#glow)"/>
+  <path d="M-80 810 470 105h130L50 810Z" fill="#55df64" opacity=".1"/>
+  <path d="m430 895 520-690h115L545 895Z" fill="#8cff79" opacity=".08"/>
+  <g transform="translate(164 260)" fill="#f2f7f4">
+    <path d="M0 0h238v55H0zm0 88h238v55H0zm0 88h238v55H0z" transform="skewX(-35)"/>
+    <text x="292" y="170" font-family="Arial, Helvetica, sans-serif" font-size="182" font-weight="800" letter-spacing="-8">ESL</text>
+  </g>
+  <text x="500" y="600" fill="#77ef75" font-family="Arial, Helvetica, sans-serif" font-size="96" font-weight="800" text-anchor="middle" letter-spacing="7">CHALLENGER</text>
+  <path d="M170 660h660" stroke="#77ef75" stroke-width="6" opacity=".6"/>
+  <text x="500" y="720" fill="#d5e4dc" font-family="Arial, Helvetica, sans-serif" font-size="30" font-weight="600" text-anchor="middle" letter-spacing="12">COUNTER-STRIKE</text>
+</svg>

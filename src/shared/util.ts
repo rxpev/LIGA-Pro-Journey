@@ -930,6 +930,8 @@ export function getCompetitionThumbnail(options: {
     file = 'cashcup.png';
   } else if (tier.includes('iem:')) {
     file = 'iem-cologne-krakow.png';
+  } else if (tier.includes('esl-challenger')) {
+    file = 'esl-challenger.svg';
   } else if (
     tier === Constants.TierSlug.LEAGUE_OPEN ||
     tier === Constants.TierSlug.LEAGUE_INTERMEDIATE ||
