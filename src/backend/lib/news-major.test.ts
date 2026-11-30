@@ -64,6 +64,7 @@ const zeroTwoHeader = roundThreePools.body.indexOf('## 0-2 Matches');
 assert.ok(twoZeroHeader > -1);
 assert.ok(oneOneHeader > twoZeroHeader);
 assert.ok(zeroTwoHeader > oneOneHeader);
+assert.equal(roundThreePools.body.match(/::article-divider/g)?.length, 2);
 
 const qualification = buildMajorDailyArticle({
   competition,

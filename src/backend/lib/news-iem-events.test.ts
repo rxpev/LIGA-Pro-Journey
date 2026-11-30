@@ -60,6 +60,7 @@ assert.match(groupFinals.body, /claim the group’s final playoff berth/);
 assert.match(groupFinals.body, /eliminated in 7th–8th place/);
 assert.match(groupFinals.body, /## Group A/);
 assert.match(groupFinals.body, /## Group B/);
+assert.equal(groupFinals.body.match(/::article-divider/g)?.length, 1);
 
 const groupOpening = buildIemEventDailyArticle({
   ...base,

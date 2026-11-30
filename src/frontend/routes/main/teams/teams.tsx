@@ -391,7 +391,9 @@ function TeamNewsList(props: {
               <p className="leading-tight font-bold">{item.headline}</p>
             </header>
             <footer>
-              <p className="line-clamp-2 pt-2 text-sm opacity-70">{item.summary}</p>
+              <p className="line-clamp-2 pt-2 text-sm opacity-70">
+                {Util.stripMarkdownLinks(item.summary)}
+              </p>
             </footer>
           </article>
         );

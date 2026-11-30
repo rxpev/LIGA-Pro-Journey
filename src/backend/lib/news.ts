@@ -17,6 +17,12 @@ import { backfillMissingMatchPlayerGameStats } from './match-player-game-stats';
 import { getNationalTeamReference } from './news-team-nationality';
 import { buildEventFinalArticle } from './news-event-final';
 import { buildMajorDailyArticle, MajorDailyMatch, MajorStage } from './news-major';
+import {
+  buildEslProLeagueGroupArticle,
+  buildEslProLeaguePlayoffArticle,
+  EslProLeagueMatch,
+  EslProLeagueStanding,
+} from './news-esl-pro-league';
 
 const PROTOTYPE_EVENT_PREFIX = 'prototype-news';
 const AUTO_EVENT_PREFIX = 'auto-news';
@@ -211,6 +217,8 @@ type MapPoolNewsEntry = {
 };
 
 function toFlagCode(code?: string | null) {
+  if (code === 'sa') return 'xsa';
+
   const normalized = code?.toLocaleLowerCase();
   const aliases: Record<string, string> = {
     uk: 'gb',
@@ -1697,6 +1705,39 @@ async function getCompletedMajorStageMatches(date: Date): Promise<MatchSeed[]> {
       matchType: { not: 'FACEIT_PUG' },
       status: Constants.MatchStatus.COMPLETED,
       competition: { tier: { slug: { in: MAJOR_STAGE_TIER_SLUGS } } },
+    },
+  });
+}
+
+async function getCompletedEslProLeagueMatches(date: Date): Promise<MatchSeed[]> {
+  return DatabaseClient.prisma.match.findMany({
+    include: {
+      competition: {
+        include: {
+          competitors: { include: { team: { include: { country: true } } } },
+          federation: true,
+          tier: { include: { league: true } },
+        },
+      },
+      competitors: { include: { team: { include: { country: true } } } },
+      games: {
+        include: { teams: true },
+        orderBy: [{ num: 'asc' }, { id: 'asc' }],
+      },
+    },
+    orderBy: [{ date: 'asc' }, { id: 'asc' }],
+    take: 24,
+    where: {
+      date: { gte: startOfDay(date), lte: endOfDay(date) },
+      matchType: { not: 'FACEIT_PUG' },
+      status: Constants.MatchStatus.COMPLETED,
+      competition: {
+        tier: {
+          slug: {
+            in: [Constants.TierSlug.LEAGUE_PRO, Constants.TierSlug.LEAGUE_PRO_PLAYOFFS],
+          },
+        },
+      },
     },
   });
 }
@@ -4786,7 +4827,7 @@ function buildEseaDailyRecapDrafts(matches: MatchSeed[], publishedAt: Date): New
           'yyyy-MM-dd',
         )}:day-${day}`,
         payload: {
-          flagCode: 'eu',
+          flagCode: config.regions.length > 1 ? 'other' : 'eu',
           matchIds: divisionMatches.map((match) => match.id),
           relatedTeams: divisionMatches
             .flatMap((match) =>
@@ -4925,6 +4966,7 @@ function toBlastFinalsDailyMatch(
   const reportTeam = (team: NonNullable<typeof winner.team>) => ({
     id: team.id,
     name: team.name,
+    elo: team.elo,
     nationality: getNationalTeamReference(team.country),
   });
   const maps = match.games
@@ -5245,6 +5287,157 @@ async function buildIemEventDailyDrafts(matches: MatchSeed[], publishedAt: Date)
   return drafts;
 }
 
+function toEslProLeagueMatch(
+  match: MatchSeed,
+  players: MatchReportPlayer[],
+): EslProLeagueMatch | null {
+  const report = toBlastFinalsDailyMatch(match, players);
+  if (!report || !match.competition) return null;
+  const winnerGroup = match.competition.competitors.find(
+    (entry) => entry.teamId === report.winner.id,
+  )?.group;
+  const loserGroup = match.competition.competitors.find(
+    (entry) => entry.teamId === report.loser.id,
+  )?.group;
+  return {
+    ...report,
+    group: winnerGroup && winnerGroup === loserGroup ? winnerGroup : undefined,
+    round: match.round || 0,
+  };
+}
+
+async function buildEslProLeagueDrafts(matches: MatchSeed[], publishedAt: Date) {
+  const drafts: NewsDraft[] = [];
+  const byCompetition = new Map<number, MatchSeed[]>();
+  for (const match of matches) {
+    if (!match.competitionId) continue;
+    byCompetition.set(match.competitionId, [
+      ...(byCompetition.get(match.competitionId) || []),
+      match,
+    ]);
+  }
+
+  for (const dailySeeds of byCompetition.values()) {
+    const competition = dailySeeds[0].competition;
+    if (!competition) continue;
+    const isGroups = competition.tier.slug === Constants.TierSlug.LEAGUE_PRO;
+    if (isGroups && competition.status !== Constants.CompetitionStatus.COMPLETED) continue;
+
+    const incompleteToday = await DatabaseClient.prisma.match.count({
+      where: {
+        competitionId: competition.id,
+        date: { gte: startOfDay(publishedAt), lte: endOfDay(publishedAt) },
+        status: { not: Constants.MatchStatus.COMPLETED },
+      },
+    });
+    if (incompleteToday) continue;
+
+    const articleSeeds = isGroups
+      ? ((await DatabaseClient.prisma.match.findMany({
+          include: {
+            competition: {
+              include: {
+                competitors: { include: { team: { include: { country: true } } } },
+                federation: true,
+                tier: { include: { league: true } },
+              },
+            },
+            competitors: { include: { team: { include: { country: true } } } },
+            games: {
+              include: { teams: true },
+              orderBy: [{ num: 'asc' }, { id: 'asc' }],
+            },
+          },
+          orderBy: [{ date: 'asc' }, { id: 'asc' }],
+          where: {
+            competitionId: competition.id,
+            status: Constants.MatchStatus.COMPLETED,
+          },
+        })) as MatchSeed[])
+      : dailySeeds;
+    const playerReports = await getBlastFinalsPlayerReports(articleSeeds);
+    const articleMatches = articleSeeds
+      .map((match) => toEslProLeagueMatch(match, playerReports.get(match.id) || []))
+      .filter(Boolean) as EslProLeagueMatch[];
+    if (!articleMatches.length) continue;
+
+    const city = Util.getCompetitionHostingLocationCity(competition.location) || '';
+    const name = `ESL Pro League ${getCompetitionYear(competition)}`;
+    let article: ReturnType<typeof buildEslProLeagueGroupArticle>;
+    let goldenArticle = false;
+    if (isGroups) {
+      const standings = competition.competitors
+        .filter((entry) => entry.team && entry.group && entry.position)
+        .map(
+          (entry): EslProLeagueStanding => ({
+            group: entry.group!,
+            position: entry.position!,
+            wins: entry.win || 0,
+            losses: entry.loss || 0,
+            team: {
+              id: entry.team!.id,
+              name: entry.team!.name,
+              elo: entry.team!.elo,
+              nationality: getNationalTeamReference(entry.team!.country),
+            },
+          }),
+        );
+      article = buildEslProLeagueGroupArticle({
+        competition: { id: competition.id, name, city },
+        matches: articleMatches,
+        standings,
+      });
+    } else {
+      article = buildEslProLeaguePlayoffArticle({
+        competition: { id: competition.id, name, city },
+        matches: articleMatches,
+      });
+      goldenArticle = articleMatches.some((match) => {
+        const label = match.roundLabel.toLowerCase();
+        return label.includes('grand final') || label === 'final';
+      });
+    }
+
+    const logo = getCompetitionLogo(competition);
+    drafts.push({
+      type: 'ARTICLE',
+      topic: 'COMPETITIONS',
+      ...article,
+      priority: goldenArticle ? 94 : 89,
+      eventKey: isGroups
+        ? `${AUTO_EVENT_PREFIX}:esl-pro-league-groups:${competition.id}`
+        : `${AUTO_EVENT_PREFIX}:esl-pro-league-playoffs:${competition.id}:${format(publishedAt, 'yyyy-MM-dd')}`,
+      image: logo,
+      payload: {
+        competitionId: competition.id,
+        competitionLogo: logo,
+        dashboardThumbnail: Util.getCompetitionThumbnail({
+          tierSlug: competition.tier.slug,
+          federationSlug: competition.federation.slug,
+          organizer: competition.organizer,
+        }),
+        flagCode: getCompetitionFlagCode(competition),
+        goldenArticle,
+        hideArticleImage: true,
+        matchIds: articleMatches
+          .filter((match) => !isGroups || match.round > 1)
+          .map((match) => match.id),
+        relatedTeams: uniqueRelatedEntities(
+          articleSeeds.flatMap((match) =>
+            match.competitors.map((entry) => toRelatedTeam(entry.team)),
+          ),
+        ).filter(Boolean),
+        showMatchPanel: true,
+        teamIds: uniqueRelatedEntities(
+          articleSeeds.flatMap((match) => match.competitors.map((entry) => entry.team)),
+        ).map((team) => team.id),
+      },
+      publishedAt,
+    });
+  }
+  return drafts;
+}
+
 async function buildFinalOnlyEventDrafts(matches: MatchSeed[], publishedAt: Date) {
   const drafts: NewsDraft[] = [];
 
@@ -5525,6 +5718,238 @@ const RMR_TIER_SLUGS = [
   Constants.TierSlug.MAJOR_AMERICAS_RMR,
   Constants.TierSlug.MAJOR_ASIA_RMR,
 ] as const;
+
+const ESEA_ADVANCED_PROMOTION_SLOTS = [
+  { federationSlug: Constants.FederationSlug.ESPORTS_EUROPA, label: 'Europe', slots: 8 },
+  { federationSlug: Constants.FederationSlug.ESPORTS_AMERICAS, label: 'Americas', slots: 4 },
+  { federationSlug: Constants.FederationSlug.ESPORTS_ASIA, label: 'Asia', slots: 3 },
+  { federationSlug: Constants.FederationSlug.ESPORTS_OCE, label: 'Oceania', slots: 1 },
+] as const;
+
+async function buildEseaAdvancedConcludedDraft(
+  season: number,
+  publishedAt: Date,
+): Promise<NewsDraft | null> {
+  const [regionalPlayoffs, eslProLeague] = await Promise.all([
+    DatabaseClient.prisma.competition.findMany({
+      include: {
+        competitors: {
+          include: { team: { include: { country: true } } },
+          orderBy: [{ position: 'asc' }, { id: 'asc' }],
+        },
+        federation: true,
+        matches: {
+          include: { competitors: true },
+          orderBy: [{ date: 'desc' }, { id: 'desc' }],
+          where: { status: Constants.MatchStatus.COMPLETED },
+        },
+        tier: { include: { league: true } },
+      },
+      where: {
+        season,
+        tier: { slug: Constants.TierSlug.LEAGUE_ADVANCED_PLAYOFFS },
+      },
+    }),
+    DatabaseClient.prisma.competition.findFirst({
+      include: {
+        competitors: {
+          include: { team: { include: { country: true } } },
+          orderBy: { id: 'asc' },
+        },
+        federation: true,
+        tier: { include: { league: true } },
+      },
+      where: {
+        season,
+        federation: { slug: Constants.FederationSlug.ESPORTS_WORLD },
+        tier: { slug: Constants.TierSlug.LEAGUE_PRO },
+      },
+    }),
+  ]);
+
+  if (!eslProLeague || regionalPlayoffs.length !== ESEA_ADVANCED_PROMOTION_SLOTS.length) {
+    return null;
+  }
+
+  const playoffsByFederation = new Map(
+    regionalPlayoffs.map((competition) => [competition.federation.slug, competition]),
+  );
+  if (
+    ESEA_ADVANCED_PROMOTION_SLOTS.some((region) => {
+      const competition = playoffsByFederation.get(region.federationSlug);
+      return !competition || competition.status !== Constants.CompetitionStatus.COMPLETED;
+    })
+  ) {
+    return null;
+  }
+
+  const retainedTeams = eslProLeague.competitors.flatMap((competitor) =>
+    competitor.team ? [competitor.team] : [],
+  );
+  const completeField = new Map(retainedTeams.map((team) => [team.id, team]));
+  const promotedByFederation = new Map<string, typeof retainedTeams>();
+
+  for (const region of ESEA_ADVANCED_PROMOTION_SLOTS) {
+    const competition = playoffsByFederation.get(region.federationSlug)!;
+    const promoted: typeof retainedTeams = [];
+
+    for (const competitor of competition.competitors) {
+      const candidate = competitor.team;
+      if (!candidate || completeField.has(candidate.id) || candidate.parentTeamId) continue;
+      if ([...completeField.values()].some((team) => team.parentTeamId === candidate.id)) continue;
+
+      promoted.push(candidate);
+      completeField.set(candidate.id, candidate);
+      if (promoted.length === region.slots) break;
+    }
+
+    if (promoted.length !== region.slots) return null;
+    promotedByFederation.set(region.federationSlug, promoted);
+  }
+
+  const allPromotedTeams = ESEA_ADVANCED_PROMOTION_SLOTS.flatMap(
+    (region) => promotedByFederation.get(region.federationSlug) || [],
+  );
+  const allTeams = [...completeField.values()];
+  if (allPromotedTeams.length !== 16 || allTeams.length !== 32) return null;
+
+  const startEntry = await DatabaseClient.prisma.calendar.findFirst({
+    orderBy: [{ date: 'asc' }, { id: 'asc' }],
+    where: {
+      payload: String(eslProLeague.id),
+      type: Constants.CalendarEntry.COMPETITION_START,
+    },
+  });
+  const city =
+    Util.getCompetitionHostingLocationCity(eslProLeague.location) ||
+    'a location yet to be announced';
+  const seasonLabel = eslProLeague.season || season;
+  const eplLink = competitionLink(eslProLeague, `ESL Pro League Season ${seasonLabel}`);
+  const eplNameLink = competitionLink(eslProLeague, 'ESL Pro League');
+  const teamLine = (team: (typeof allTeams)[number]) =>
+    `- :flag_${toFlagCode(team.country?.code) || 'other'}: ${teamLink(team)}`;
+  const body: string[] = [
+    `The latest season of **ESEA Advanced** has come to a close across all four regions, with 16 teams earning promotion to the upcoming season of ${eplNameLink}, hosted in **${city}**.`,
+    '',
+    'Across Europe, the Americas, Asia and Oceania, four regional divisions were contested, each offering a predetermined number of promotion spots to ESL Pro League.',
+    '',
+    `The promoted sides will join those who had previously secured their participation, completing the team list for ${eplLink}.`,
+  ];
+
+  for (const region of ESEA_ADVANCED_PROMOTION_SLOTS) {
+    const competition = playoffsByFederation.get(region.federationSlug)!;
+    const placements = competition.competitors.filter(
+      (competitor) => competitor.team && (competitor.position || 0) > 0,
+    );
+    const winner = placements.find((competitor) => competitor.position === 1)?.team;
+    const runnerUp = placements.find((competitor) => competitor.position === 2)?.team;
+    if (!winner || !runnerUp) return null;
+
+    const grandFinal = competition.matches.find((match) => {
+      const teamIds = new Set(match.competitors.map((competitor) => competitor.teamId));
+      return teamIds.has(winner.id) && teamIds.has(runnerUp.id);
+    });
+    const winnerResult = grandFinal?.competitors.find(
+      (competitor) => competitor.teamId === winner.id,
+    );
+    const runnerUpResult = grandFinal?.competitors.find(
+      (competitor) => competitor.teamId === runnerUp.id,
+    );
+    if (winnerResult?.score == null || runnerUpResult?.score == null) return null;
+
+    const promoted = promotedByFederation.get(region.federationSlug)!;
+    const divisionLink = competitionLink(competition, `ESEA Advanced ${region.label}`);
+    const score = `${winnerResult.score}-${runnerUpResult.score}`;
+    if (region !== ESEA_ADVANCED_PROMOTION_SLOTS[0]) {
+      body.push('', '::article-divider');
+    }
+    body.push('', `## ${region.label}`, '');
+
+    if (region.federationSlug === Constants.FederationSlug.ESPORTS_EUROPA) {
+      body.push(
+        `The European division offered the largest number of promotion spots, with eight teams securing their participation in the upcoming season of ESL Pro League.`,
+        '',
+        `${teamLink(winner)} emerged victorious from ${divisionLink}, claiming the title following a ${score} victory over ${teamLink(runnerUp)} in the grand final.`,
+        '',
+        'Alongside the champions, seven further teams earned promotion through their performances in the division.',
+      );
+    } else if (region.federationSlug === Constants.FederationSlug.ESPORTS_AMERICAS) {
+      body.push(
+        'In the Americas, four teams secured promotion to ESL Pro League following the conclusion of the regional division.',
+        '',
+        `${teamLink(winner)} were crowned champions of ${divisionLink}, overcoming ${teamLink(runnerUp)} in a ${score} grand final.`,
+        '',
+        'The division winners will be joined by three further sides in the upcoming season of ESL Pro League.',
+      );
+    } else if (region.federationSlug === Constants.FederationSlug.ESPORTS_ASIA) {
+      body.push(
+        `Three promotion spots were on offer in the Asian division, with ${teamLink(winner)} claiming the regional title following their ${score} victory over ${teamLink(runnerUp)} in the grand final.`,
+        '',
+        'The champions will make the step up to ESL Pro League alongside two further teams from the division.',
+      );
+    } else {
+      body.push(
+        'Unlike the other three regional divisions, ESEA Advanced Oceania offered just one promotion spot, reserved for the winner of the competition.',
+        '',
+        `${teamLink(winner)} secured their participation in ESL Pro League after defeating ${teamLink(runnerUp)} ${score} in the grand final, bringing their campaign to a close with both the regional title and promotion.`,
+      );
+    }
+
+    const promotedTeamsLead =
+      region.slots === 1
+        ? `The team promoted from ${divisionLink} is:`
+        : `The teams promoted from ${divisionLink} are as follows:`;
+    body.push('', promotedTeamsLead, '', ...promoted.map(teamLine));
+  }
+
+  const scheduleSentence = startEntry
+    ? `The 16 promoted sides will join the previously confirmed participants when the upcoming season begins on ${format(startEntry.date, 'MMMM d')} in **${city}**.`
+    : `The 16 promoted sides will join the previously confirmed participants in the upcoming season, which is set to take place in **${city}**.`;
+  const prizePool = Constants.PrizePool[Constants.TierSlug.LEAGUE_PRO_PLAYOFFS]?.total || 0;
+  body.push(
+    '',
+    '::article-divider',
+    '',
+    '## ESL Pro League',
+    '',
+    `With the conclusion of all four ESEA Advanced divisions, the team list for ${eplLink} has now been finalized.`,
+    '',
+    scheduleSentence,
+    '',
+    `The complete team list for ${eplLink} is as follows:`,
+    '',
+    ...allTeams.sort((a, b) => b.elo - a.elo || a.id - b.id).map(teamLine),
+    '',
+    `::rmr-closing{With the field now complete, attention turns to the upcoming season of ESL Pro League, where the newly promoted sides will compete alongside the established participants for the title and a share of the $${prizePool.toLocaleString('en-US')} prize pool.}`,
+  );
+
+  return {
+    type: 'ARTICLE',
+    topic: 'COMPETITIONS',
+    headline: 'ESL Pro League team list finalized following ESEA Advanced',
+    summary:
+      'Sixteen teams have secured promotion to ESL Pro League following the conclusion of ESEA Advanced.',
+    body: body.join('\n'),
+    image: 'resources://news/competitions/epl.png',
+    priority: 90,
+    eventKey: `${AUTO_EVENT_PREFIX}:esea-advanced-concluded:${season}`,
+    payload: {
+      centeredArticleContent: true,
+      competitionId: eslProLeague.id,
+      competitionLogo: getCompetitionLogo(eslProLeague),
+      dashboardThumbnail: Util.getCompetitionThumbnail({
+        tierSlug: eslProLeague.tier.slug,
+        federationSlug: eslProLeague.federation.slug,
+        organizer: eslProLeague.organizer,
+      }),
+      flagCode: 'other',
+      rmrTeamLists: true,
+      teamIds: allTeams.map((team) => team.id),
+      relatedTeams: uniqueRelatedEntities(allTeams.map((team) => toRelatedTeam(team))),
+    },
+    publishedAt,
+  };
+}
 
 async function buildRmrOpenQualifiersConcludedDraft(
   season: number,
@@ -8288,6 +8713,7 @@ export async function generateAutomaticItems(date?: Date) {
   const completedIemEventMatches = await getCompletedIemEventMatches(publishedAt);
   const completedFinalOnlyEventMatches = await getCompletedFinalOnlyEventMatches(publishedAt);
   const completedMajorStageMatches = await getCompletedMajorStageMatches(publishedAt);
+  const completedEslProLeagueMatches = await getCompletedEslProLeagueMatches(publishedAt);
 
   const transfers = await getCompletedTransfersForNews();
   const allMvps = includeStatistics ? await findCompetitionMvps({}) : [];
@@ -8348,6 +8774,14 @@ export async function generateAutomaticItems(date?: Date) {
     publishedAt,
   );
   const majorDailyDrafts = await buildMajorDailyDrafts(completedMajorStageMatches, publishedAt);
+  const eslProLeagueDrafts = await buildEslProLeagueDrafts(
+    completedEslProLeagueMatches,
+    publishedAt,
+  );
+  const eseaAdvancedConcludedDraft = await buildEseaAdvancedConcludedDraft(
+    profile.season || 0,
+    publishedAt,
+  );
   const rmrOpenQualifiersConcludedDraft = await buildRmrOpenQualifiersConcludedDraft(
     profile.season || 0,
     publishedAt,
@@ -8362,7 +8796,9 @@ export async function generateAutomaticItems(date?: Date) {
       ...iemEventDailyDrafts,
       ...finalOnlyEventDrafts,
       ...majorDailyDrafts,
+      ...eslProLeagueDrafts,
       topPlayersOfYearDraft,
+      eseaAdvancedConcludedDraft,
       rmrOpenQualifiersConcludedDraft,
     ].filter(Boolean),
   );

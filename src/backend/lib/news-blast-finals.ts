@@ -324,6 +324,7 @@ export function buildBlastFinalsDailyArticle(input: BlastFinalsArticleInput) {
             ? ''
             : session.pick('transition', TRANSITIONS.slice(1), `${match.id}:${index}`),
         detail: input.matches.length >= 3 ? 'compact' : 'expanded',
+        internationalEvent: true,
       },
       session,
     );

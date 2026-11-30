@@ -612,7 +612,7 @@ const MajorHostingLocations: CompetitionHostingLocation[] = [
   { city: 'Beijing', countryCode: 'CN' },
   { city: 'Copenhagen', countryCode: 'DK' },
   { city: 'London', countryCode: 'UK' },
-  { city: 'Antwerp', countryCode: 'NL' },
+  { city: 'Antwerp', countryCode: 'BE' },
   { city: 'Astana', countryCode: 'KZ' },
   { city: 'Istanbul', countryCode: 'TR' },
   { city: 'Kyiv', countryCode: 'UA' },
@@ -624,7 +624,7 @@ export const MajorHostingOrganizers: CompetitionOrganizer[] = [
   {
     name: 'PGL',
     locations: [
-      { city: 'Antwerp', countryCode: 'NL' },
+      { city: 'Antwerp', countryCode: 'BE' },
       { city: 'London', countryCode: 'UK' },
       { city: 'Copenhagen', countryCode: 'DK' },
       { city: 'New York', countryCode: 'US' },

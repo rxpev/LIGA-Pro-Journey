@@ -250,12 +250,15 @@ export function buildMajorDailyArticle(input: MajorArticleInput) {
     return leftDecider - rightDecider || left.id - right.id;
   });
   let previousPool: string | undefined;
+  let hasPoolSection = false;
   const paragraphs = ordered.flatMap((match, index) => {
     const pool = input.stage === 'champions' ? undefined : swissPool(match).key;
     const poolHeader =
       pool && pool !== previousPool
         ? `## ${pool === '0-0' ? 'Opening Matches' : `${pool} Matches`}`
         : null;
+    const poolDivider = poolHeader && hasPoolSection ? '::article-divider' : null;
+    if (poolHeader) hasPoolSection = true;
     previousPool = pool;
     const report = buildMatchReport(
       {
@@ -265,10 +268,12 @@ export function buildMajorDailyArticle(input: MajorArticleInput) {
             ? ''
             : session.pick('major-transition', TRANSITIONS, `${match.id}:${index}`),
         detail: input.matches.length >= 3 ? 'compact' : 'expanded',
+        internationalEvent: true,
       },
       session,
     );
     return [
+      poolDivider,
       poolHeader,
       ...report.paragraphs,
       input.stage === 'champions'

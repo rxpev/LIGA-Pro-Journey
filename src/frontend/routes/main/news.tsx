@@ -289,7 +289,21 @@ function Flag(props: { code?: string | null; className?: string }) {
     return null;
   }
 
-  return <span className={cx('fp shrink-0', props.code.toLocaleLowerCase(), props.className)} />;
+  const normalized = props.code.toLocaleLowerCase();
+  const aliases: Record<string, string> = {
+    america: 'americas',
+    asia: 'as',
+    europe: 'eu',
+    'north-america': 'na',
+    northamerica: 'na',
+    north_america: 'na',
+    'south-america': 'xsa',
+    southamerica: 'xsa',
+    south_america: 'xsa',
+    world: 'other',
+  };
+
+  return <span className={cx('fp shrink-0', aliases[normalized] || normalized, props.className)} />;
 }
 
 function formatHoverStat(value?: number | null) {
@@ -873,7 +887,9 @@ function NewsSidebarArticle(props: {
         <p className="line-clamp-2 leading-tight font-bold">{props.item.headline}</p>
       </header>
       <footer>
-        <p className="line-clamp-2 pt-2 text-sm opacity-70">{props.item.summary}</p>
+        <p className="line-clamp-2 pt-2 text-sm opacity-70">
+          {Util.stripMarkdownLinks(props.item.summary)}
+        </p>
       </footer>
     </article>
   );
@@ -1458,6 +1474,15 @@ function NewsBody(props: { body: string; headline: string; item?: NewsItem }) {
 
           if (block.trim() === '::match-panel') {
             return <MatchPanel key={`${index}__match_panel`} item={props.item} embedded />;
+          }
+
+          if (block.trim() === '::article-divider') {
+            return (
+              <hr
+                key={`${index}__article_divider`}
+                className="border-base-content/15 my-5 border-0 border-t"
+              />
+            );
           }
 
           const matchPanel = block.trim().match(/^::match-panel\{matchId=(\d+)\}$/);
@@ -2053,7 +2078,9 @@ export default function () {
                         selected.headline
                       )}
                     </h1>
-                    <p className="max-w-4xl text-base opacity-70">{selected.summary}</p>
+                    <p className="max-w-4xl text-base opacity-70">
+                      {Util.stripMarkdownLinks(selected.summary)}
+                    </p>
                   </div>
                 </div>
               </header>

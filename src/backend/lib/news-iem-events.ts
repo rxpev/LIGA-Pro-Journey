@@ -262,6 +262,7 @@ export function buildIemEventDailyArticle(input: IemEventArticleInput) {
   const paragraphs: string[] = [];
   ordered.forEach((match, index) => {
     if (multipleGroups && match.groupLabel !== previousGroup) {
+      if (previousGroup) paragraphs.push('::article-divider');
       paragraphs.push(`## ${match.groupLabel}`);
       previousGroup = match.groupLabel;
     }
@@ -273,6 +274,7 @@ export function buildIemEventDailyArticle(input: IemEventArticleInput) {
             ? ''
             : session.pick('iem-transition', TRANSITIONS, `${match.id}:${index}`),
         detail: input.matches.length >= 3 ? 'compact' : 'expanded',
+        internationalEvent: true,
       },
       session,
     );

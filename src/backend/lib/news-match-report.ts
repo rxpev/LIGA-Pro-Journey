@@ -5,6 +5,7 @@ export type MapRole = 'opening' | 'second' | 'equalizer' | 'clincher' | 'decider
 export type MatchReportTeam = {
   id: number;
   name: string;
+  elo?: number | null;
   nationality?: { code: string; labels: string[] } | null;
 };
 export type MatchReportMap = {
@@ -35,6 +36,7 @@ export type MatchReportInput = {
   transition?: string;
   implication?: string;
   detail?: 'compact' | 'standard' | 'expanded';
+  internationalEvent?: boolean;
 };
 
 export const MATCH_REPORT_THRESHOLDS = {
@@ -160,6 +162,20 @@ const PLAYER_TEMPLATES = {
   ],
 };
 
+const NATIONAL_DERBY_TEMPLATES = [
+  '[WINNER] came out on top in the [NATIONALITY] derby against [LOSER].',
+  'The [NATIONALITY] derby went the way of [WINNER], who sent [LOSER] to defeat.',
+  '[WINNER] claimed domestic bragging rights by beating [LOSER] in the [NATIONALITY] derby.',
+  '[WINNER] prevailed over fellow [NATIONALITY] side [LOSER] in an all-[NATIONALITY] encounter.',
+];
+
+const UPSET_TEMPLATES = [
+  'The result ranked among the day’s notable upsets, with [WINNER] taking down the higher-rated [LOSER].',
+  '[WINNER] defied the pre-match pecking order to overcome [LOSER].',
+  'It was a statement victory for [WINNER] against a considerably higher-rated [LOSER] side.',
+  '[WINNER] entered as the underdogs but overturned expectations against [LOSER].',
+];
+
 function hash(value: string) {
   let result = 2166136261;
   for (let index = 0; index < value.length; index += 1) {
@@ -193,6 +209,45 @@ function fill(template: string, values: Record<string, string | number>) {
     (text, [key, value]) => text.split(`[${key}]`).join(String(value)),
     template,
   );
+}
+
+function nationalityAdjective(team: MatchReportTeam) {
+  const label = team.nationality?.labels.find((entry) => entry.endsWith(' side'));
+  return label?.replace(/^the\s+/i, '').replace(/\s+side$/i, '') || null;
+}
+
+function renderInternationalContext(input: MatchReportInput, session: MatchReportTemplateSession) {
+  if (!input.internationalEvent) return null;
+
+  const sameNation =
+    input.winner.nationality?.code &&
+    input.winner.nationality.code === input.loser.nationality?.code;
+  if (sameNation) {
+    const nationality = nationalityAdjective(input.winner);
+    if (nationality) {
+      const template = session.pick(
+        'international:derby',
+        NATIONAL_DERBY_TEMPLATES,
+        String(input.id),
+      );
+      return fill(template, {
+        WINNER: linkTeam(input.winner),
+        LOSER: linkTeam(input.loser),
+        NATIONALITY: nationality,
+      });
+    }
+  }
+
+  const winnerElo = input.winner.elo == null ? Number.NaN : Number(input.winner.elo);
+  const loserElo = input.loser.elo == null ? Number.NaN : Number(input.loser.elo);
+  if (Number.isFinite(winnerElo) && Number.isFinite(loserElo) && loserElo - winnerElo >= 100) {
+    const template = session.pick('international:upset', UPSET_TEMPLATES, String(input.id));
+    return fill(template, {
+      WINNER: linkTeam(input.winner),
+      LOSER: linkTeam(input.loser),
+    });
+  }
+  return null;
 }
 
 export class MatchReportTemplateSession {
@@ -412,11 +467,18 @@ export function buildMatchReport(
     return renderMap(input, map, index, session, continuation);
   });
   const performance = renderPerformance(input, session);
+  const internationalContext = renderInternationalContext(input, session);
   const first = input.transition
     ? `${input.transition} ${introduction.charAt(0).toLowerCase()}${introduction.slice(1)}`
     : introduction;
   return {
     classification,
-    paragraphs: [first, maps.join(' '), performance, input.implication].filter(Boolean) as string[],
+    paragraphs: [
+      first,
+      internationalContext,
+      maps.join(' '),
+      performance,
+      input.implication,
+    ].filter(Boolean) as string[],
   };
 }

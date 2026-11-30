@@ -11,6 +11,14 @@ import { differenceBy, merge, set } from 'lodash';
 import * as Constants from './constants';
 
 /**
+ * Converts inline Markdown links to their visible labels for UI fields that
+ * deliberately render plain text, such as news summaries.
+ */
+export function stripMarkdownLinks(value?: string | null) {
+  return value?.replace(/\[([^\]]+)\]\([^)]+\)/g, '$1') || '';
+}
+
+/**
  * Converts a terminal stage standing into the placement range used by the
  * combined event standings. Group-stage competitions persist a position inside
  * the group, while the competition overview presents the position across every
@@ -1067,6 +1075,7 @@ export function getCompetitionOnlineLocationCountryCode(
     [Constants.FederationSlug.ESPORTS_ASIA]: 'as',
     [Constants.FederationSlug.ESPORTS_EUROPA]: 'eu',
     [Constants.FederationSlug.ESPORTS_OCE]: 'au',
+    [Constants.FederationSlug.ESPORTS_WORLD]: 'other',
   };
 
   return flagCodeByFederation[federationSlug as Constants.FederationSlug] ?? null;
