@@ -23,6 +23,7 @@ import { Bot, Constants, Eagers, Util } from '@liga/shared';
 import { cx } from '@liga/frontend/lib';
 import { Image } from '@liga/frontend/components';
 import { XPBar } from '@liga/frontend/components/player-card';
+import { getTop20Year, Top20Medal } from '@liga/frontend/components/top20-medal';
 import { useFormatAppDate } from '@liga/frontend/hooks/use-FormatAppDate';
 import { AppStateContext } from '@liga/frontend/redux';
 import faceitLogo from '../../assets/faceit/icon.png';
@@ -144,33 +145,6 @@ const FACEIT_LEVEL_IMAGES: Record<number, string> = {
 
 const MVP_MEDAL_SRC = 'resources://competitions/mvp.png';
 
-function getTop20MedalSrc(rank: number) {
-  const medal = rank >= 1 && rank <= 3 ? String(rank) : 'rest';
-  return `resources://competitions/top20/display/${medal}.png`;
-}
-
-function Top20Medal(props: { appearance: Top20Appearance; className?: string }) {
-  const src = getTop20MedalSrc(props.appearance.rank);
-  const style = {
-    '--top20-medal-image': `url("${src}")`,
-  } as React.CSSProperties;
-
-  return (
-    <span className={cx('top20-medal', props.className)} style={style} aria-hidden="true">
-      <span className="top20-medal-art" />
-      <span className="top20-medal-year">{props.appearance.year}</span>
-      <span
-        className={cx(
-          'top20-medal-rank',
-          props.appearance.rank >= 10 && 'top20-medal-rank-double-digit',
-        )}
-      >
-        {props.appearance.rank}
-      </span>
-    </span>
-  );
-}
-
 enum Rating {
   LOW = 0.95,
   HIGH = 1.05,
@@ -287,22 +261,6 @@ function parseNewsPayload(payload?: string | null) {
   } catch (_) {
     return {};
   }
-}
-
-function getTop20Year(
-  item: Awaited<ReturnType<typeof api.news.all>>[number],
-  payload: Record<string, unknown>,
-) {
-  if (Number.isFinite(Number(payload.year))) {
-    return Number(payload.year);
-  }
-
-  const headlineYear = item.headline.match(/\b(20\d{2})\b/)?.[1];
-  if (headlineYear) {
-    return Number(headlineYear);
-  }
-
-  return new Date(item.publishedAt).getFullYear();
 }
 
 export default function TransferModal() {
@@ -975,7 +933,7 @@ export default function TransferModal() {
                         onMouseEnter={(event) => showTooltip(event, tooltip)}
                         onMouseLeave={() => setActiveTooltip(null)}
                       >
-                        <Top20Medal appearance={appearance} className="size-11" />
+                        <Top20Medal rank={appearance.rank} year={appearance.year} />
                       </button>
                     );
                   }

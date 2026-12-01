@@ -11,6 +11,7 @@ import { Constants, Eagers, Util } from '@liga/shared';
 import { cx } from '@liga/frontend/lib';
 import { useFormatAppDate } from '@liga/frontend/hooks/use-FormatAppDate';
 import { Pagination } from '@liga/frontend/components';
+import { getTop20Year, Top20Medal } from '@liga/frontend/components/top20-medal';
 import { FaBolt, FaClock, FaNewspaper, FaStar } from 'react-icons/fa';
 import Postgame from '../modal/postgame';
 
@@ -48,6 +49,7 @@ type TopPlayerRankingEntry = {
   playerName?: string | null;
   rank?: number | null;
   rating?: number | null;
+  teamId?: number | null;
   teamName?: string | null;
 };
 type RetirementCareerHistoryRow = {
@@ -210,7 +212,11 @@ function parsePayload(item: NewsItem): NewsPayload {
   }
 
   try {
-    return JSON.parse(item.payload) as NewsPayload;
+    const payload = JSON.parse(item.payload) as NewsPayload;
+    if (item.eventKey?.includes(':top-players:') && payload.ranking?.length === 20) {
+      restoreLegacyTop20NearMiss(payload);
+    }
+    return payload;
   } catch (_) {
     return {};
   }
@@ -218,6 +224,27 @@ function parsePayload(item: NewsItem): NewsPayload {
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return Boolean(value && typeof value === 'object');
+}
+
+// Earlier editions named the first player outside the list only in No. 20's comparison.
+function restoreLegacyTop20NearMiss(payload: NewsPayload) {
+  const last = payload.ranking.find((entry) => entry?.rank === 20);
+  const comparison = last?.analysis?.split('\n\n')[1];
+  if (!comparison || !Array.isArray(payload.relatedPlayers)) return;
+
+  const rankedIds = new Set(payload.ranking.map((entry) => entry?.playerId));
+  const mentions = comparison.matchAll(/\[((?:\\.|[^\]\\])+)\]\(\/players\?playerId=(\d+)\)/g);
+  const outside = new Map<number, RegExpMatchArray>();
+  for (const mention of mentions) {
+    const id = Number(mention[2]);
+    if (!rankedIds.has(id)) outside.set(id, mention);
+  }
+  if (outside.size !== 1) return;
+  const [[id, mention]] = outside;
+  if (payload.relatedPlayers.some((player) => player?.id === id)) return;
+
+  payload.relatedPlayers.push({ id, name: mention[1].replace(/\\(.)/g, '$1') });
+  last.analysis += ` ${mention[0]} finished 21st, one place short of the Top 20.`;
 }
 
 function asRelatedTeams(value: unknown): RelatedTeam[] {
@@ -273,6 +300,7 @@ function asTopPlayerRanking(value: unknown): TopPlayerRankingEntry[] {
           playerName: typeof item.playerName === 'string' ? item.playerName : null,
           rank: Number.isFinite(Number(item.rank)) ? Number(item.rank) : null,
           rating: Number.isFinite(Number(item.rating)) ? Number(item.rating) : null,
+          teamId: item.teamId == null ? null : Number(item.teamId),
           teamName: typeof item.teamName === 'string' ? item.teamName : null,
         }))
         .filter((item) => item.rank && item.playerId)
@@ -1228,6 +1256,7 @@ function MapUsageChart(props: { item?: NewsItem }) {
 function NewsBody(props: { body: string; headline: string; item?: NewsItem }) {
   const payload = props.item ? parsePayload(props.item) : {};
   const topPlayerRanking = asTopPlayerRanking(payload.ranking);
+  const rankingTeams = topPlayerRanking.length ? asRelatedTeams(payload.relatedTeams) : [];
   const payloadCompetitionId =
     typeof payload.competitionId === 'number' ? payload.competitionId : null;
   const headlineTournamentName = getHeadlineTournamentName(props.headline);
@@ -1243,7 +1272,12 @@ function NewsBody(props: { body: string; headline: string; item?: NewsItem }) {
   const lines = props.body
     .split(/\r?\n/)
     .filter((line, index) => !(index === 0 && line.trim() === `# ${props.headline}`));
-  const blocks = lines.reduce<string[]>((acc, line) => {
+  // Earlier annual rankings stored a preamble before the first player card.
+  const firstCard = topPlayerRanking.length
+    ? lines.findIndex((line) => /^::top-player-ranking\{rank=\d+\}$/.test(line))
+    : -1;
+  const articleLines = firstCard > 0 ? lines.slice(firstCard) : lines;
+  const blocks = articleLines.reduce<string[]>((acc, line) => {
     const isFlagLine = /^- :flag_([a-z0-9_]+):\s+(.+)$/i.test(line);
     const previous = acc[acc.length - 1] || '';
     const previousIsFlagLine = /^- :flag_([a-z0-9_]+):\s+(.+)$/i.test(
@@ -1392,18 +1426,30 @@ function NewsBody(props: { body: string; headline: string; item?: NewsItem }) {
             const rank = Number(topPlayerRankingBlock[1]);
             const entry = topPlayerRanking.find((item) => item.rank === rank);
 
-            if (!entry) {
+            if (!entry || !props.item) {
               return null;
             }
+
+            const team = rankingTeams.find((team) =>
+              entry.teamId != null ? team.id === entry.teamId : team.name === entry.teamName,
+            );
 
             return (
               <article
                 key={`${index}__top_player_ranking`}
-                className="border-base-content/10 bg-base-100/40 grid grid-cols-[7.5rem_1fr] gap-4 border p-3"
+                className="border-base-content/10 bg-base-100/40 relative grid grid-cols-[7.5rem_1fr] gap-4 border p-3"
               >
+                {team?.blazon && (
+                  <img
+                    src={team.blazon}
+                    alt=""
+                    className="pointer-events-none absolute right-2 bottom-2 size-20 object-contain opacity-20"
+                  />
+                )}
                 <button
                   type="button"
-                  className="border-base-content/10 bg-base-200 h-36 overflow-hidden border"
+                  className="border-base-content/10 bg-base-200 relative h-36 overflow-visible border"
+                  aria-label={`Open profile for ${entry.playerName || 'player'}, ranked ${rank}`}
                   onClick={() =>
                     entry.playerId &&
                     api.window.send<ModalRequest>(Constants.WindowIdentifier.Modal, {
@@ -1412,15 +1458,27 @@ function NewsBody(props: { body: string; headline: string; item?: NewsItem }) {
                     })
                   }
                 >
+                  {team?.blazon && (
+                    <span className="pointer-events-none absolute inset-0 overflow-hidden">
+                      <img
+                        src={team.blazon}
+                        alt=""
+                        className="h-full w-full scale-115 object-contain p-1 opacity-30"
+                      />
+                    </span>
+                  )}
                   <img
                     src={entry.playerAvatar || 'resources://avatars/empty.png'}
-                    className="h-full w-full object-cover object-top"
+                    alt=""
+                    className="relative h-full w-full object-cover object-top"
                   />
+                  <span className="pointer-events-none absolute -right-2.5 -bottom-1 flex">
+                    <Top20Medal rank={rank} year={getTop20Year(props.item, payload)} />
+                  </span>
                 </button>
-                <section className="min-w-0">
+                <section className="relative min-w-0">
                   <header className="mb-2 flex flex-wrap items-center gap-2 leading-5">
                     <Flag code={entry.flagCode} className="opacity-100" />
-                    <span className="font-black">#{entry.rank}</span>
                     <PlayerHoverCard playerId={entry.playerId || 0}>
                       <button
                         type="button"
@@ -1439,13 +1497,9 @@ function NewsBody(props: { body: string; headline: string; item?: NewsItem }) {
                     <span className="text-base-content/60">
                       - {entry.rating?.toFixed(2) || '-'} rating
                     </span>
-                    {entry.teamName && (
-                      <span className="text-base-content/50 text-xs font-bold uppercase">
-                        {entry.teamName}
-                      </span>
-                    )}
+                    {entry.teamName && <span className="sr-only">{entry.teamName}</span>}
                   </header>
-                  <div className="text-sm leading-6">
+                  <div className="space-y-2 text-sm leading-6">
                     <ReactMarkdown
                       components={blockMarkdownComponents}
                       transformLinkUri={preserveMarkdownUri}
