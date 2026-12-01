@@ -81,6 +81,11 @@ export class Runtime {
     return Boolean(this.abortController);
   }
 
+  /** Whether a stop was requested during the current calendar day. */
+  public get stopRequested() {
+    return Boolean(this.abortController?.signal.aborted);
+  }
+
   /**
    * The main loop interval reference.
    *
@@ -231,7 +236,10 @@ export class Runtime {
         if (this.middleware.onTickEnd) {
           await Promise.all(
             this.middleware.onTickEnd.map((item) =>
-              item.callback(this.input, terminate ? LoopStatus.TERMINATED : LoopStatus.RUNNING),
+              item.callback(
+                this.input,
+                terminate || this.stopRequested ? LoopStatus.TERMINATED : LoopStatus.RUNNING,
+              ),
             ),
           );
         }

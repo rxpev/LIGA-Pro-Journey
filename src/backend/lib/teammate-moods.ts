@@ -4,6 +4,7 @@ import firstResultMessages from './teammate-first-result-messages.json';
 import firstResultReplies from './teammate-first-result-replies.json';
 import DatabaseClient from './database-client';
 import * as WindowManager from './window-manager';
+import { Runtime } from './engine';
 
 export type TeammateMoraleSummary = {
   playerId: number;
@@ -456,6 +457,7 @@ async function sendMoodMessage(
     },
     include: Eagers.email.include,
   });
+  if (Runtime.Instance.running) Runtime.Instance.stop();
   await DatabaseClient.prisma.teammateMood.update({
     where: { id: mood.id },
     data: { lastMessageKey: key, lastMessageAt: date },

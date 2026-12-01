@@ -366,7 +366,7 @@ async function onTickEnd(input: Calendar[], status?: Engine.LoopStatus) {
   }
 
   // If stopped, do not advance day
-  if (status === Engine.LoopStatus.TERMINATED) {
+  if (status === Engine.LoopStatus.TERMINATED || Engine.Runtime.Instance.stopRequested) {
     Engine.Runtime.Instance.log.info('Stopping...');
     return Promise.resolve();
   }
