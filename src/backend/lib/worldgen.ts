@@ -6583,6 +6583,20 @@ export async function onPlayerContractExtensionEval(entry: Calendar) {
 
   const pbx = evaluation.probability;
   if (!Chance.rollD2(pbx)) {
+    const coach =
+      profile.team.personas.find(
+        (p) =>
+          p.role === Constants.PersonaRole.MANAGER || p.role === Constants.PersonaRole.ASSISTANT,
+      ) ?? profile.team.personas[0];
+    if (coach) {
+      await sendEmail(
+        `Your contract situation at ${profile.team.name}`,
+        `Hey **${profile.player.name}**,\n\nWe've reviewed your contract and our plans for the squad. After considering everything, we've decided we won't be offering you a new deal when your current contract ends.\n\nI wanted you to hear this directly from me so you have time to plan your next move. Thank you for everything you've given **${profile.team.name}**.`,
+        coach,
+        now,
+        true,
+      );
+    }
     Engine.Runtime.Instance.log.debug(
       'onPlayerContractExtensionEval: offer roll failed (pbx=%d).',
       pbx,

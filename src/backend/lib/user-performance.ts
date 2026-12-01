@@ -317,7 +317,7 @@ export async function evaluateUserPerformance(params: {
 }) {
   const { playerId, teamId, role, since = null } = params;
   await backfillMissingMatchPlayerGameStats();
-  const sinceSql = since ? Prisma.sql`AND m."date" >= ${since.toISOString()}` : Prisma.empty;
+  const sinceSql = since ? Prisma.sql`AND m."date" >= ${since.getTime()}` : Prisma.empty;
   const rows = await DatabaseClient.prisma.$queryRaw<
     Array<{ kills: number; deaths: number; assists: number }>
   >(Prisma.sql`

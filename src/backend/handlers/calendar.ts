@@ -367,6 +367,12 @@ async function onTickEnd(input: Calendar[], status?: Engine.LoopStatus) {
 
   // If stopped, do not advance day
   if (status === Engine.LoopStatus.TERMINATED || Engine.Runtime.Instance.stopRequested) {
+    // Results and roster changes above are committed even when a message pauses
+    // the day. Refresh the dashboard so it cannot offer the completed match again.
+    WindowManager.get(Constants.WindowIdentifier.Main, false)?.webContents.send(
+      Constants.IPCRoute.PROFILES_CURRENT,
+      profile,
+    );
     Engine.Runtime.Instance.log.info('Stopping...');
     return Promise.resolve();
   }
