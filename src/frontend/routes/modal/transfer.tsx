@@ -21,6 +21,7 @@ import {
 import { levelFromElo } from '@liga/backend/lib/levels';
 import { Bot, Constants, Eagers, Util } from '@liga/shared';
 import { cx } from '@liga/frontend/lib';
+import { careerHistoryTimeline } from '@liga/frontend/lib/career-history';
 import { Image } from '@liga/frontend/components';
 import { XPBar } from '@liga/frontend/components/player-card';
 import { getTop20Year, Top20Medal } from '@liga/frontend/components/top20-medal';
@@ -326,9 +327,11 @@ export default function TransferModal() {
   }, [player, state.profile?.simulateNpcMatchStats]);
 
   const teamHistory = React.useMemo(() => {
-    const stints = player?.careerStints ?? [];
+    const stints = careerHistoryTimeline(player?.careerStints ?? []);
     return [...stints].sort(
-      (a, b) => new Date(b.startedAt).getTime() - new Date(a.startedAt).getTime(),
+      // Multiple career events can share an in-game day. Later stints must
+      // still appear first (for example, a trial accepted after being benched).
+      (a, b) => new Date(b.startedAt).getTime() - new Date(a.startedAt).getTime() || b.id - a.id,
     );
   }, [player?.careerStints]);
 

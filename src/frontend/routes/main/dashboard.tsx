@@ -402,7 +402,12 @@ export default function () {
   const audioNegativeAlert = useAudio('negative-alert.wav');
   const audioClick = useAudio('button-click-inapp.wav');
   const isBenched = React.useMemo(
-    () => state.profile?.player?.transferListed === true,
+    () =>
+      Boolean(
+        state.profile?.team &&
+          !state.profile.trialTeamId &&
+          state.profile.player?.starter === false,
+      ),
     [state.profile],
   );
   const isFaceitMatchroomLocked = !!state.faceitMatchRoom && !state.faceitMatchCompleted;
@@ -1552,6 +1557,7 @@ export default function () {
                             <Link to={`/teams?teamId=${fromTeam.id}`} title={fromTeam.name}>
                               <img src={fromTeam.blazon} alt={fromTeam.name} />
                               {event.fromBenched && <small>BENCH</small>}
+                              {event.fromTrial && <small>TRIAL</small>}
                             </Link>
                           ) : (
                             <img src="resources://blazonry/noteam.svg" alt="No Team" />
@@ -1561,6 +1567,7 @@ export default function () {
                             <Link to={`/teams?teamId=${toTeam.id}`} title={toTeam.name}>
                               <img src={toTeam.blazon} alt={toTeam.name} />
                               {event.toBenched && <small>BENCH</small>}
+                              {event.toTrial && <small>TRIAL</small>}
                             </Link>
                           ) : (
                             <img src="resources://blazonry/noteam.svg" alt="No Team" />

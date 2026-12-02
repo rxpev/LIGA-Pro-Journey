@@ -3335,10 +3335,16 @@ export async function progressActiveFaceitTrial(teamIds: number[]) {
       data: { starter: true },
     });
   }
+  // Trials only change the profile's active team. The player retains their
+  // parent contract and bench state, unless that contract ends during the trial.
+  const parentTeamId = profile.player?.teamId;
   await DatabaseClient.prisma.profile.update({
     where: { id: profile.id },
     data: {
-      team: { disconnect: true },
+      team:
+        parentTeamId != null && parentTeamId !== teamId
+          ? { connect: { id: parentTeamId } }
+          : { disconnect: true },
       trialTeam: { disconnect: true },
       trialSeriesTarget: null,
       trialSeriesPlayed: 0,
@@ -17239,8 +17245,21 @@ export async function onPlayerContractExpire(entry: Calendar) {
 
   const oldTeamId = player.teamId;
   const today = profile.date;
+  if (oldTeamId == null || (player.contractEnd && player.contractEnd > today)) return;
+  const activeTrialTeamId =
+    profile.trialTeamId != null && profile.trialTeamId !== oldTeamId
+      ? profile.trialTeamId
+      : null;
 
-  await closeOpenCareerStints(DatabaseClient.prisma, player.id, today);
+  if (activeTrialTeamId != null) {
+    // The parent contract ends, but the separate trial stint continues.
+    await DatabaseClient.prisma.careerStint.updateMany({
+      where: { playerId: player.id, teamId: oldTeamId, endedAt: null },
+      data: { endedAt: today },
+    });
+  } else {
+    await closeOpenCareerStints(DatabaseClient.prisma, player.id, today);
+  }
 
   // Make user free agent again
   await DatabaseClient.prisma.player.update({
@@ -17257,13 +17276,13 @@ export async function onPlayerContractExpire(entry: Calendar) {
   const updatedProfile = await DatabaseClient.prisma.profile.update({
     where: { id: profile.id },
     data: {
-      teamId: null,
+      teamId: activeTrialTeamId,
       faceitRecruitmentOutcome: 'TEAM_EXIT',
       faceitRecruitmentMatches: 0,
       faceitRecruitmentMinimumMatches: 3,
       faceitRecruitmentOutcomeBoost: 5,
     },
-    include: { player: true, team: true },
+    ...Eagers.profile,
   });
 
   // Revert remaining USER matchdays for the old team back to NPC
@@ -17273,6 +17292,9 @@ export async function onPlayerContractExpire(entry: Calendar) {
       where: {
         date: { gte: today.toISOString() },
         competitors: { some: { teamId: oldTeamId } },
+        ...(activeTrialTeamId != null
+          ? { NOT: { competitors: { some: { teamId: activeTrialTeamId } } } }
+          : {}),
       },
       select: { id: true },
     });
@@ -17299,24 +17321,33 @@ export async function onPlayerContractExpire(entry: Calendar) {
 
   const locale = getLocale(profile);
   const team = player.team;
-  const persona = team?.personas?.[0];
+  const persona =
+    team?.personas.find((item) => item.role === Constants.PersonaRole.MANAGER) ??
+    team?.personas.find((item) => item.role === Constants.PersonaRole.ASSISTANT) ??
+    team?.personas[0];
 
   if (persona && team) {
     const academyFailureContent = team.parentTeamId
       ? `Hey **${player.name}**,\n\nYour academy contract has reached its end. ${player.academyPromotionClause === AcademyPromotionClause.GUARANTEE ? 'The agreed senior-promotion target was not reached over the full stint, so the guarantee was not activated. ' : ''}After reviewing your development and our current roster plans, we have decided not to extend the agreement.\n\nThis ends your time with **${team.name}**. Thank you for the work you put in while you were here.`
       : null;
+    const content =
+      academyFailureContent ??
+      Sqrl.render(locale.templates.ContractExpiredPlayer.CONTENT, {
+        profile,
+        player,
+        team,
+      });
+    const trialGoodLuck =
+      activeTrialTeamId != null && profile.trialTeam
+        ? `\n\nGood luck with your trial at **${profile.trialTeam.name}**!`
+        : '';
     await sendEmail(
       Sqrl.render(locale.templates.ContractExpiredPlayer.SUBJECT, {
         profile,
         player,
         team,
       }),
-      academyFailureContent ??
-        Sqrl.render(locale.templates.ContractExpiredPlayer.CONTENT, {
-          profile,
-          player,
-          team,
-        }),
+      `${content.trimEnd()}${trialGoodLuck}`,
       persona,
       profile.date,
       true,

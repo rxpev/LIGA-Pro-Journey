@@ -7,6 +7,7 @@ import React from 'react';
 import { Link, useOutletContext } from 'react-router-dom';
 import { Constants, Util } from '@liga/shared';
 import { cx } from '@liga/frontend/lib';
+import { careerHistoryTimeline } from '@liga/frontend/lib/career-history';
 import { AppStateContext } from '@liga/frontend/redux';
 import { useTranslation } from '@liga/frontend/hooks';
 import { FaUsers } from 'react-icons/fa';
@@ -301,14 +302,15 @@ export function getCareerTransferEvents(
   const currentTeam = toTransferTeam(team);
 
   return players.flatMap<TransferListItem>((player) => {
-    const stints = [...(player.careerStints || [])].sort(
-      (a, b) => toMs(a.startedAt) - toMs(b.startedAt),
-    );
+    const stints = careerHistoryTimeline(player.careerStints || []);
 
     return stints.flatMap<TransferListItem>((stint, index) => {
       const previous = stints[index - 1];
       const next = stints[index + 1];
       const date = new Date(stint.startedAt);
+      const isTrialReturn = previous?.isTrial && !stint.isTrial && stints.slice(0, index - 1).some(
+        (earlier) => earlier.teamId === stint.teamId && !earlier.isTrial,
+      );
       const isInitializationStint =
         !previous &&
         !stint.isTrial &&
@@ -320,12 +322,19 @@ export function getCareerTransferEvents(
           {
             date,
             from: source,
-            fromBenched: false,
+            fromBenched: previous ? !previous.starter : false,
+            fromTrial: previous?.isTrial ?? false,
             id: `join_${player.id}_${stint.id}`,
             player,
             text: stint.isTrial ? (
               <>
                 <b>{player.name}</b> joins <b>{team.name}</b> on trial
+                {!isNoTeam(source) && <> from <b>{source.name}</b>{previous && !previous.starter ? '’s bench' : ''}</>}
+              </>
+            ) : isTrialReturn ? (
+              <>
+                <b>{player.name}</b> returns from trial at <b>{source.name}</b> to <b>{team.name}</b>
+                {!stint.starter && ' on the bench'}
               </>
             ) : isNoTeam(source) ? (
               <>
@@ -388,11 +397,22 @@ export function getCareerTransferEvents(
             date,
             from: currentTeam,
             fromBenched: !previous.starter,
+            fromTrial: previous.isTrial,
             id: `leave_${player.id}_${stint.id}`,
             player,
             text: isNoTeam(destination) ? (
               <>
                 <b>{player.name}</b> parts ways with <b>{team.name}</b>
+              </>
+            ) : stint.isTrial ? (
+              <>
+                <b>{player.name}</b> joins <b>{destination.name}</b> on trial from <b>{team.name}</b>
+                {!previous.starter && '’s bench'}
+              </>
+            ) : isTrialReturn ? (
+              <>
+                <b>{player.name}</b> returns from trial at <b>{team.name}</b> to <b>{destination.name}</b>
+                {!stint.starter && ' on the bench'}
               </>
             ) : (
               <>
@@ -400,7 +420,8 @@ export function getCareerTransferEvents(
               </>
             ),
             to: destination,
-            toBenched: false,
+            toBenched: !stint.starter,
+            toTrial: stint.isTrial,
           },
         ];
       }

@@ -1,4 +1,5 @@
 import { Constants } from '@liga/shared';
+import { careerHistoryTimeline } from './career-history';
 
 const historyQuery = {
   select: {
@@ -40,7 +41,7 @@ export type TransferEvent = {
   toBenched: boolean;
   fromTrial: boolean;
   toTrial: boolean;
-  kind: 'join' | 'transfer' | 'release' | 'bench' | 'reinstate' | 'trial-signing';
+  kind: 'join' | 'transfer' | 'release' | 'bench' | 'reinstate' | 'trial-signing' | 'trial-return';
 };
 
 export function describeTransferEvent(event: TransferEvent): string {
@@ -53,16 +54,21 @@ export function describeTransferEvent(event: TransferEvent): string {
       return `is moved to the active roster on ${event.to?.name || 'No Team'}`;
     case 'trial-signing':
       return `joins ${event.to?.name || 'No Team'} after trial`;
+    case 'trial-return':
+      return `returns from trial at ${event.from?.name} to ${event.to?.name}${event.toBenched ? ' on the bench' : ''}`;
     case 'join':
       return `joins ${event.to?.name || 'No Team'}${event.toTrial ? ' on trial' : ''}`;
     case 'transfer':
+      if (event.toTrial) {
+        return `joins ${event.to?.name} on trial from ${event.from?.name}${event.fromBenched ? '’s bench' : ''}`;
+      }
       return `transfers from ${event.from?.name || 'No Team'} to ${event.to?.name || 'No Team'}`;
   }
 }
 
 export function buildTransferEvents(players: HistoryPlayer[]): TransferEvent[] {
   const events = players.flatMap((player) => {
-    const stints = player.careerStints;
+    const stints = careerHistoryTimeline(player.careerStints);
     const playerEvents: TransferEvent[] = [];
 
     stints.forEach((stint, index) => {
@@ -71,6 +77,9 @@ export function buildTransferEvents(players: HistoryPlayer[]): TransferEvent[] {
       const fromTeam = realTeam(previous?.team);
       const toTeam = realTeam(stint.team);
       const date = new Date(stint.startedAt);
+      const isTrialReturn = previous?.isTrial && !stint.isTrial && stints.slice(0, index - 1).some(
+        (earlier) => earlier.teamId === stint.teamId && !earlier.isTrial,
+      );
       const base = {
         date,
         player: { id: player.id, name: player.name, avatar: player.avatar },
@@ -98,7 +107,9 @@ export function buildTransferEvents(players: HistoryPlayer[]): TransferEvent[] {
             id: `move_${player.id}_${stint.id}`,
             from: fromTeam,
             to: toTeam,
-            kind: fromTeam ? 'transfer' : 'join',
+            kind: isTrialReturn && fromTeam
+              ? 'trial-return'
+              : fromTeam ? 'transfer' : 'join',
           });
         } else if (fromTeam) {
           playerEvents.push({
@@ -146,6 +157,8 @@ export function buildTransferEvents(players: HistoryPlayer[]): TransferEvent[] {
           from: toTeam,
           to: null,
           fromBenched: !stint.starter,
+          fromTrial: stint.isTrial,
+          toTrial: false,
           toBenched: false,
           kind: 'release',
         });
@@ -155,7 +168,11 @@ export function buildTransferEvents(players: HistoryPlayer[]): TransferEvent[] {
     return playerEvents;
   });
 
-  return events.sort((a, b) => b.date.getTime() - a.date.getTime() || b.id.localeCompare(a.id));
+  return events.sort((a, b) =>
+    b.date.getTime() - a.date.getTime() ||
+    Number(b.id.split('_').at(-1)) - Number(a.id.split('_').at(-1)) ||
+    b.id.localeCompare(a.id),
+  );
 }
 
 export async function loadTransferEvents(): Promise<TransferEvent[]> {
