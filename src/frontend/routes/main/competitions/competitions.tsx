@@ -4,6 +4,7 @@
  * @module
  */
 import React from 'react';
+import { useMainTabRefresh } from '@liga/frontend/hooks/main-tab-refresh';
 import { format, isLeapYear, subDays } from 'date-fns';
 import { Outlet, useLocation, useNavigate } from 'react-router-dom';
 import { Constants, Eagers, Util } from '@liga/shared';
@@ -123,11 +124,7 @@ export function getFirstSeasonStageDates(federationSlug: string, tierSlug: strin
  * data is based on 2026 (a non-leap year); later dates move back one day after
  * February in leap years, matching the yearly tournament schedule.
  */
-export function getStageDatesForYear(
-  federationSlug: string,
-  tierSlug: string,
-  year: number,
-) {
+export function getStageDatesForYear(federationSlug: string, tierSlug: string, year: number) {
   const dates = getFirstSeasonStageDates(federationSlug, tierSlug);
 
   if (!dates) {
@@ -460,6 +457,16 @@ function getTournamentMeta(
   };
 }
 
+// Compare regional variants without conflating them with international finals.
+export function getRegionalTournamentKey(key: string) {
+  if (key === 'cct:oceania') return 'cct:regional';
+  if (key.startsWith('major:rmr:')) return 'major:rmr';
+  return key.replace(
+    /^major:(europe|americas|asia|oceania):qualifier:/,
+    'major:regional:qualifier:',
+  );
+}
+
 function sortTournamentCards(
   cards: TournamentCard[],
   federationSlug?: Constants.FederationSlug | string,
@@ -522,6 +529,7 @@ function isCompetitionVisibleForSeason(
  * @exports
  */
 export default function () {
+  const refreshToken = useMainTabRefresh();
   const location = useLocation();
   const navigate = useNavigate();
   const t = useTranslation('windows');
@@ -547,6 +555,11 @@ export default function () {
   const [selectedFederationId, setSelectedFederationId] = React.useState<number>(-1);
   const [selectedSeasonId, setSelectedSeasonId] = React.useState<number>(-1);
   const [selectedTierId, setSelectedTierId] = React.useState<number>(-1);
+  const [regionTournament, setRegionTournament] = React.useState<{
+    federationId: number;
+    key: string;
+    slug: string;
+  } | null>(null);
   const [selectedFamily, setSelectedFamily] = React.useState<TournamentFamily>('all');
   const [preserveTournamentOnSeasonChange, setPreserveTournamentOnSeasonChange] =
     React.useState(false);
@@ -911,12 +924,17 @@ export default function () {
   // Initial data fetch
   React.useEffect(() => {
     api.federations.all().then(setFederations);
-    api.tiers.all(tierQuery).then(setTiers);
   }, []);
 
   // Re-fetch tiers when its query changes
   React.useEffect(() => {
-    api.tiers.all(tierQuery).then(setTiers);
+    let isCurrent = true;
+    api.tiers.all(tierQuery).then((result) => {
+      if (isCurrent) setTiers(result);
+    });
+    return () => {
+      isCurrent = false;
+    };
   }, [tierQuery]);
 
   // AnimatedOutlet preserves each main tab's component state. Reset only the
@@ -1486,16 +1504,9 @@ export default function () {
     selectedTierId,
   ]);
 
-  // Refresh an in-progress competition when the calendar advances. The selected
-  // competition identity does not change, so the selection-loading effect above
-  // otherwise leaves its standings and bracket snapshot stale for the rest of the
-  // tournament.
+  // Refresh on entry and simulation updates, including same-day results.
   React.useEffect(() => {
-    if (
-      !competition ||
-      !state.profile?.date ||
-      competition.status !== Constants.CompetitionStatus.STARTED
-    ) {
+    if (!competition || !state.profile?.date) {
       return;
     }
 
@@ -1515,7 +1526,7 @@ export default function () {
     return () => {
       isCurrent = false;
     };
-  }, [competition?.id, competition?.status, state.profile?.date]);
+  }, [competition?.id, refreshToken]);
 
   React.useEffect(() => {
     if (selectedTierId <= 0 || !visibleTiers.length) {
@@ -1537,7 +1548,7 @@ export default function () {
   }, [selectedTierId, tiers, visibleTiers]);
 
   React.useEffect(() => {
-    if (hasQueryParams) return;
+    if (hasQueryParams && !regionTournament) return;
     if (!state.profile) return;
     if (selectedFederationId < 0) return;
     if (!visibleTiers.length) return;
@@ -1545,7 +1556,18 @@ export default function () {
     // Don't override user choice or season-filter reloads.
     if (selectedTierId > 0 || preserveTournamentOnSeasonChange) return;
 
-    let defaultTier: (typeof tiers)[number] | undefined;
+    const preferredTournament =
+      regionTournament?.federationId === selectedFederationId ? regionTournament : null;
+    const matchingTiers = preferredTournament
+      ? visibleTiers.filter(
+          (tier) =>
+            getRegionalTournamentKey(getTournamentMeta(tier, selectedFederation?.slug).key) ===
+            preferredTournament.key,
+        )
+      : [];
+    let defaultTier =
+      matchingTiers.find((tier) => tier.slug === preferredTournament?.slug) ??
+      [...matchingTiers].sort((a, b) => getStageOrder(a) - getStageOrder(b))[0];
 
     const preferredOrder = [
       'league:premier',
@@ -1561,7 +1583,7 @@ export default function () {
       teamCompetitionFederationId &&
       selectedFederationId === teamCompetitionFederationId;
 
-    if (isTeamFederation && state.profile.team) {
+    if (!defaultTier && isTeamFederation && state.profile.team) {
       // On the team's true federation: prefer the team's current league tier.
       const desiredSlug = Constants.Prestige[state.profile.team.tier];
       defaultTier = visibleTiers.find((tier) => tier.slug === desiredSlug);
@@ -1588,16 +1610,11 @@ export default function () {
     }
 
     if (!defaultTier) return;
+    setRegionTournament(null);
 
     if (selectedTierId <= 0) {
       setSelectedTierId(defaultTier.id);
     }
-
-    loadCompetition(selectedFederationId, selectedSeasonId, defaultTier.id).then((result) => {
-      if (result) {
-        setCompetition(result);
-      }
-    });
   }, [
     state.profile,
     selectedFederationId,
@@ -1605,6 +1622,8 @@ export default function () {
     visibleTiers,
     selectedTierId,
     preserveTournamentOnSeasonChange,
+    regionTournament,
+    hasQueryParams,
     selectedFederation,
     loadCompetition,
   ]);
@@ -1649,6 +1668,24 @@ export default function () {
                       type="button"
                       className={cx(selectedFederationId === federation.id && 'is-active')}
                       onClick={() => {
+                        if (federation.id === selectedFederationId) return;
+                        const tier = tiers.find((item) => item.id === selectedTierId);
+                        setRegionTournament(
+                          tier
+                            ? {
+                                federationId: federation.id,
+                                key: getRegionalTournamentKey(
+                                  getTournamentMeta(tier, selectedFederation?.slug).key,
+                                ),
+                                slug: tier.slug,
+                              }
+                            : regionTournament
+                              ? { ...regionTournament, federationId: federation.id }
+                              : null,
+                        );
+                        // Clear old-region data before resolving the new selection.
+                        setSeasonCompetitions(null);
+                        setTiers([]);
                         setSelectedFederationId(federation.id);
                         setSelectedTierId(-1);
                         setCompetition(undefined);

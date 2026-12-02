@@ -4,6 +4,7 @@
  * @module
  */
 import React from 'react';
+import { useMainTabRefresh } from '@liga/frontend/hooks/main-tab-refresh';
 import { format } from 'date-fns';
 import { groupBy } from 'lodash';
 import { Link, useLocation, useNavigate, useOutletContext } from 'react-router-dom';
@@ -376,6 +377,7 @@ function getProjectedStageStartDate(
  * @exports
  */
 export default function () {
+  const refreshToken = useMainTabRefresh();
   const t = useTranslation('windows');
   const fmtShortDate = useFormatAppShortDate();
   const { state } = React.useContext(AppStateContext);
@@ -1076,6 +1078,7 @@ export default function () {
     linkedPlayoffTier,
     majorEventCompetitionIds,
     state.profile,
+    refreshToken,
   ]);
 
   React.useEffect(() => {
@@ -1110,6 +1113,7 @@ export default function () {
     isMajorLegendsStage,
     linkedPlayoffTier,
     majorEventCompetitionIds,
+    refreshToken,
   ]);
 
   // fetch stage matches for expandable standings rows

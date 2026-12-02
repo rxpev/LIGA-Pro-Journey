@@ -1,4 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
+import { MainTabEntryContext } from '@liga/frontend/hooks/main-tab-refresh';
 import { createPortal } from 'react-dom';
 import MatchRoom from './matchroom';
 import { AppStateContext } from '@liga/frontend/redux';
@@ -194,6 +195,7 @@ const getMatchRoomClientId = (room?: MatchRoomData | null) =>
 // ---------------------------------------------------------------------------
 
 export default function Faceit(): JSX.Element {
+  const entryKey = React.useContext(MainTabEntryContext);
   const { state, dispatch } = React.useContext(AppStateContext);
   const location = useLocation();
   const routeState = (location.state || {}) as {
@@ -371,6 +373,7 @@ export default function Faceit(): JSX.Element {
   useEffect(() => {
     let cancelled = false;
     const startedAt = Date.now();
+    setLoading(!skipLoadingAnimation);
     setLoadingPhase('enter');
 
     (async () => {
@@ -398,7 +401,7 @@ export default function Faceit(): JSX.Element {
     return () => {
       cancelled = true;
     };
-  }, [dispatch]);
+  }, [dispatch, entryKey, skipLoadingAnimation]);
 
   useEffect(() => {
     let cancelled = false;

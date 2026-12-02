@@ -5,6 +5,7 @@
  * @module
  */
 import React from 'react';
+import { MainTabEntryContext } from '@liga/frontend/hooks/main-tab-refresh';
 import {
   UNSAFE_LocationContext as LocationContext,
   useLocation,
@@ -27,6 +28,13 @@ const RELOAD_ON_OPEN_TABS = new Set([
   MAIN_TAB_PATHS.indexOf('/news'),
   MAIN_TAB_PATHS.indexOf('/inbox'),
 ]);
+
+const CALENDAR_TAB = MAIN_TAB_PATHS.indexOf('/calendar');
+
+// Calendar keeps a separate instance per history entry. A normal open gets a
+// fresh screen; Back/Forward restores the instance stored for that entry.
+const pageIdentity = (tab: number, routeKey: string) =>
+  tab === CALENDAR_TAB ? `calendar:${routeKey}` : String(tab);
 
 type Page = {
   content: React.ReactNode;
@@ -60,12 +68,16 @@ export default function AnimatedOutlet() {
   const [pages, setPages] = React.useState<Page[]>([initialPage]);
   const [activeTab, setActiveTab] = React.useState(initialTab);
   const activeTabRef = React.useRef(initialTab);
+  const activeRouteKeyRef = React.useRef(location.key);
+  const [exitingRouteKey, setExitingRouteKey] = React.useState<string | null>(null);
   const [exitingTab, setExitingTab] = React.useState<number | null>(null);
   const [direction, setDirection] = React.useState<'forward' | 'backward' | null>(null);
 
   React.useLayoutEffect(() => {
     const nextTab = getMainTabIndex(location.pathname);
     const currentTab = activeTabRef.current;
+    const currentRouteKey = activeRouteKeyRef.current;
+    activeRouteKeyRef.current = location.key;
     const nextPage: Page = {
       content: outlet,
       locationContext,
@@ -74,14 +86,16 @@ export default function AnimatedOutlet() {
     };
 
     setPages((current) => {
-      const existing = current.find((page) => page.tab === nextTab);
+      const existing = current.find(
+        (page) => pageIdentity(page.tab, page.routeKey) === pageIdentity(nextTab, location.key),
+      );
 
       if (existing?.routeKey === location.key) {
         return current;
       }
 
       return existing
-        ? current.map((page) => (page.tab === nextTab ? nextPage : page))
+        ? current.map((page) => (page === existing ? nextPage : page))
         : [...current, nextPage];
     });
 
@@ -97,6 +111,7 @@ export default function AnimatedOutlet() {
 
     activeTabRef.current = nextTab;
     setExitingTab(currentTab);
+    setExitingRouteKey(currentRouteKey);
     setActiveTab(nextTab);
     setDirection(nextTab > currentTab ? 'forward' : 'backward');
   }, [location.key, location.pathname]);
@@ -107,17 +122,26 @@ export default function AnimatedOutlet() {
     <section className="route-transition-viewport">
       {pages.map((page) => (
         <div
-          key={page.tab}
-          aria-hidden={page.tab !== activeTab}
+          key={pageIdentity(page.tab, page.routeKey)}
+          aria-hidden={
+            page.tab !== activeTab || (page.tab === CALENDAR_TAB && page.routeKey !== location.key)
+          }
           className={`route-transition-page ${
-            page.tab === exitingTab
+            page.tab === exitingTab &&
+            (page.tab !== CALENDAR_TAB || page.routeKey === exitingRouteKey)
               ? `route-transition-exit ${transitionClass}`
               : page.tab === activeTab && exitingTab !== null
                 ? `route-transition-enter ${transitionClass}`
                 : ''
           }`}
           style={{
-            display: page.tab === activeTab || page.tab === exitingTab ? undefined : 'none',
+            display:
+              (page.tab === activeTab &&
+                (page.tab !== CALENDAR_TAB || page.routeKey === location.key)) ||
+              (page.tab === exitingTab &&
+                (page.tab !== CALENDAR_TAB || page.routeKey === exitingRouteKey))
+                ? undefined
+                : 'none',
           }}
           onAnimationEnd={(event) => {
             if (
@@ -134,7 +158,9 @@ export default function AnimatedOutlet() {
             key={RELOAD_ON_OPEN_TABS.has(page.tab) ? page.routeKey : undefined}
             value={page.locationContext}
           >
-            {page.content}
+            <MainTabEntryContext.Provider value={page.routeKey}>
+              {page.content}
+            </MainTabEntryContext.Provider>
           </LocationContext.Provider>
         </div>
       ))}

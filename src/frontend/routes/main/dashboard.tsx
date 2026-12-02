@@ -4,6 +4,7 @@
  * @module
  */
 import React from 'react';
+import { useMainTabRefresh } from '@liga/frontend/hooks/main-tab-refresh';
 import { Link } from 'react-router-dom';
 import { addDays, differenceInDays, format } from 'date-fns';
 import { Constants, Eagers, Util } from '@liga/shared';
@@ -394,6 +395,7 @@ export function StatusBanner(props: StatusBannerProps) {
  * @exports
  */
 export default function () {
+  const refreshToken = useMainTabRefresh();
   const t = useTranslation('windows');
   const fmtShortDate = useFormatAppShortDate();
   const { state, dispatch } = React.useContext(AppStateContext);
@@ -554,7 +556,7 @@ export default function () {
     }
 
     api.matches.upcoming(Eagers.match, NUM_UPCOMING).then(setUpcoming);
-  }, [state.profile]);
+  }, [state.profile, refreshToken]);
 
   // fetch recent transfers
   React.useEffect(() => {
@@ -580,7 +582,7 @@ export default function () {
         },
       })
       .then(setTransfers);
-  }, [state.profile]);
+  }, [state.profile, refreshToken]);
 
   React.useEffect(() => {
     if (!state.profile) return;
@@ -591,7 +593,7 @@ export default function () {
     return () => {
       active = false;
     };
-  }, [state.profile?.id, state.profile?.date]);
+  }, [state.profile?.id, state.profile?.date, refreshToken]);
 
   React.useEffect(() => {
     if (!state.profile || (state.profile.teamId && state.profile.player?.transferListed !== true)) {
@@ -617,6 +619,7 @@ export default function () {
     state.profile?.date,
     state.profile?.teamId,
     state.profile?.player?.transferListed,
+    refreshToken,
   ]);
 
   // fetch the newsroom headlines used by the compact dashboard rail
@@ -680,7 +683,7 @@ export default function () {
     }
 
     api.matches.previous(Eagers.match, state.profile.teamId).then(setPrevious);
-  }, [upcoming, state.profile]);
+  }, [upcoming, state.profile, refreshToken]);
 
   // fill in rows if not enough upcoming matches
   const upcomingFiller = React.useMemo(
