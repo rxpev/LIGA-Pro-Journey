@@ -291,6 +291,20 @@ export default function () {
         where: { id },
       });
 
+      // Map setup is only for an unstarted series. Reopening pregame must not
+      // rewrite the veto or turn a completed first map back into a live map.
+      if (
+        match.status === Constants.MatchStatus.PLAYING ||
+        match.status === Constants.MatchStatus.COMPLETED ||
+        match.games.some(
+          (game) =>
+            game.status === Constants.MatchStatus.PLAYING ||
+            game.status === Constants.MatchStatus.COMPLETED,
+        )
+      ) {
+        return match;
+      }
+
       // update the tourney object metadata with the map list
       const tournament = Tournament.restore(JSON.parse(match.competition.tournament));
       tournament.$base.findMatch(JSON.parse(match.payload)).data['maps'] = maps;

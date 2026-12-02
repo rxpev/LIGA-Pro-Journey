@@ -532,12 +532,26 @@ export default function () {
   }, [match]);
 
   // grab basic match info
-  const game = React.useMemo(() => match && match.games[0], [match]);
+  const seriesStarted =
+    !!match &&
+    (match.status === Constants.MatchStatus.PLAYING ||
+      match.games.some(
+        (game) =>
+          game.status === Constants.MatchStatus.PLAYING ||
+          game.status === Constants.MatchStatus.COMPLETED,
+      ));
+  const game = React.useMemo(
+    () => match?.games.find((game) => game.status !== Constants.MatchStatus.COMPLETED),
+    [match],
+  );
   const vetoMapList = React.useMemo(() => getDecidedVetoMaps(vetoes), [vetoes]);
   const mapListDecided = !!match && vetoMapList.length >= match.games.length;
   const pregameGame = React.useMemo(
-    () => (game && mapListDecided && vetoMapList[0] ? { ...game, map: vetoMapList[0].map } : game),
-    [game, mapListDecided, vetoMapList],
+    () =>
+      !seriesStarted && game && mapListDecided && vetoMapList[0]
+        ? { ...game, map: vetoMapList[0].map }
+        : game,
+    [game, mapListDecided, seriesStarted, vetoMapList],
   );
   const [home, away] = React.useMemo(() => (match ? match.competitors : []), [match]);
 
@@ -565,21 +579,23 @@ export default function () {
   }, [mapListDecided, match]);
 
   const startMatch = React.useCallback(async () => {
-    if (!match || !mapListDecided) {
+    if (!match || (!seriesStarted && !mapListDecided)) {
       return;
     }
 
     setWorking(true);
-    await Promise.all([
-      api.match.updateMapList(
-        match.id,
-        vetoMapList.map((item) => item.map),
-      ),
-      api.match.updateVetoList(match.id, vetoes),
-    ]);
+    if (!seriesStarted) {
+      await Promise.all([
+        api.match.updateMapList(
+          match.id,
+          vetoMapList.map((item) => item.map),
+        ),
+        api.match.updateVetoList(match.id, vetoes),
+      ]);
+    }
     api.window.send(Constants.WindowIdentifier.Main, match.id, null);
     api.window.close(Constants.WindowIdentifier.Modal);
-  }, [mapListDecided, match, vetoes, vetoMapList]);
+  }, [mapListDecided, match, seriesStarted, vetoes, vetoMapList]);
 
   const onPlay = React.useCallback(async () => {
     if (!match) {
@@ -797,7 +813,7 @@ export default function () {
           </article>
         </section>
       )}
-      {mapListDecided ? (
+      {seriesStarted || mapListDecided ? (
         <button
           type="button"
           data-interaction-sound="none"
