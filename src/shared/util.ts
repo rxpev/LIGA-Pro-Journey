@@ -677,7 +677,9 @@ export function loadIssues(issues: string | undefined) {
  * @function
  */
 export function loadSettings(settings: string) {
-  return merge({}, Constants.Settings, JSON.parse(settings) as typeof Constants.Settings);
+  return merge({}, Constants.Settings, JSON.parse(settings) as typeof Constants.Settings, {
+    general: { theme: Constants.ThemeType.DARK },
+  });
 }
 
 /**

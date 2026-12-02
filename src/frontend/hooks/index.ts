@@ -4,8 +4,7 @@
  * @module
  */
 import React from 'react';
-import { Constants, Util } from '@liga/shared';
-import { AppStateContext } from '@liga/frontend/redux';
+import { Constants } from '@liga/shared';
 
 /**
  * Exports other hooks.
@@ -17,40 +16,13 @@ export * from './use-audio';
 export * from './use-FormatAppDate';
 
 /**
- * Theme provider simply modifies the root container's `data-theme`
- * field dynamically when a theme setting change is detected.
+ * Applies the application's dark theme regardless of saved or system preferences.
  *
  * @function
  * @exports
  */
 export function useTheme() {
-  const { state } = React.useContext(AppStateContext);
-  const container = React.useMemo(() => document.querySelector('html'), []);
-
-  // load user settings
-  const settings = React.useMemo(
-    () => state?.profile?.settings && Util.loadSettings(state.profile.settings),
-    [state.profile],
-  );
-
-  // convert theme type to a valid daisy ui theme setting
-  const theme = React.useMemo(
-    () =>
-      settings?.general?.theme &&
-      Constants.ThemeSetting[
-        settings.general.theme.toUpperCase() as keyof typeof Constants.ThemeSetting
-      ],
-    [settings?.general?.theme],
-  );
-
-  if (container && settings?.general?.theme) {
-    switch (settings.general.theme) {
-      case Constants.ThemeType.SYSTEM:
-        delete container.dataset.theme;
-        break;
-      default:
-        container.dataset.theme = theme;
-        break;
-    }
-  }
+  React.useLayoutEffect(() => {
+    document.documentElement.dataset.theme = Constants.ThemeSetting.DARK;
+  }, []);
 }

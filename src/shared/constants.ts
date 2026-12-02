@@ -1293,7 +1293,7 @@ export const Settings = {
     dedicatedServerPath: null as string,
     gameLaunchTimeout: 10,
     gameLaunchOptions: null as string,
-    theme: ThemeType.SYSTEM,
+    theme: ThemeType.DARK,
     fullscreen: true,
     discordPresence: true,
     locale: null as LocaleIdentifier,
