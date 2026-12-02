@@ -55,4 +55,8 @@ assert.deepEqual(careerHistoryTimeline([bench]), [bench]);
 const starter = { ...bench, id: 9, starter: true, startedAt: date('2026-02-01'), endedAt: bench.startedAt };
 const sameDay = buildTransferEvents([player([starter, bench, { ...trial, endedAt: null }])]);
 assert.equal(sameDay[0].toTrial, true, 'same-day trial follows bench in newest-first feed');
+const signed = { ...trial, id: 12, isTrial: false, startedAt: trial.endedAt!, endedAt: null as Date | null };
+assert.ok(buildTransferEvents([player([trial, signed])]).some((e) => e.kind === 'trial-signing'));
+const otherClub = { ...signed, teamId: 99, team: { ...parent, id: 99, name: 'Other club' } };
+assert.ok(!buildTransferEvents([player([trial, otherClub])]).some((e) => e.kind === 'trial-return'));
 console.log('Career trial departure, return, expiry and ordering regressions passed.');
