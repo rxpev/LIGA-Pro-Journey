@@ -606,6 +606,8 @@ export default class DatabaseClient {
       }
       if (id !== 0) {
         await DatabaseClient.repairShortCompletedMatchPlayerLinks(pool[id].client);
+        const { backfillMissingMatchPlayerGameStats } = await import('./match-player-game-stats');
+        await backfillMissingMatchPlayerGameStats(pool[id].client);
       }
       maintainedDatabasePaths.add(saveMeta.path);
     } catch (error) {

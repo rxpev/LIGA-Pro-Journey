@@ -12,6 +12,7 @@ import { flatten, merge, sample } from 'lodash';
 import { Constants, Eagers, Util } from '@liga/shared';
 import Tournament from '@liga/shared/tournament';
 import { saveFaceitResult } from '@liga/backend/lib/save-result';
+import { persistMatchPlayerGameStats } from '@liga/backend/lib/match-player-game-stats';
 import * as XpEconomy from '@liga/backend/lib/xp-economy';
 import { getMajorOpenQualifierConfig } from '@liga/backend/lib/major-open-qualifier-coach-messages';
 import { getMajorRmrConfig } from '@liga/backend/lib/major-rmr-coach-messages';
@@ -1559,188 +1560,192 @@ export default function () {
     players.push(profile.player);
 
     // update the match record and create the match events database entries
-    await DatabaseClient.prisma.match.update({
-      where: { id: match.id },
-      data: {
-        status: matchCompleted ? Constants.MatchStatus.COMPLETED : match.status,
-        competitors: {
-          update: match.competitors.map((competitor) => ({
-            where: { id: competitor.id },
-            data: {
-              score: globalScore[competitor.teamId],
-              result: matchCompleted
-                ? Simulator.getMatchResult(competitor.teamId, globalScore)
-                : competitor.result,
-            },
-          })),
-        },
-        games: {
-          update: {
-            where: { id: gameServer.matchGame.id },
-            data: {
-              status: Constants.MatchStatus.COMPLETED,
-              teams: {
-                update: gameServer.matchGame.teams.map((team) => ({
-                  where: {
-                    id: team.id,
-                  },
-                  data: {
-                    score: gameScore[team.teamId],
-                    result: Simulator.getMatchResult(team.teamId, gameScore),
-                  },
-                })),
+    await DatabaseClient.prisma.$transaction(async (tx) => {
+      await tx.match.update({
+        where: { id: match.id },
+        data: {
+          status: matchCompleted ? Constants.MatchStatus.COMPLETED : match.status,
+          competitors: {
+            update: match.competitors.map((competitor) => ({
+              where: { id: competitor.id },
+              data: {
+                score: globalScore[competitor.teamId],
+                result: matchCompleted
+                  ? Simulator.getMatchResult(competitor.teamId, globalScore)
+                  : competitor.result,
+              },
+            })),
+          },
+          games: {
+            update: {
+              where: { id: gameServer.matchGame.id },
+              data: {
+                status: Constants.MatchStatus.COMPLETED,
+                teams: {
+                  update: gameServer.matchGame.teams.map((team) => ({
+                    where: {
+                      id: team.id,
+                    },
+                    data: {
+                      score: gameScore[team.teamId],
+                      result: Simulator.getMatchResult(team.teamId, gameScore),
+                    },
+                  })),
+                },
               },
             },
           },
-        },
-        players: {
-          connect: players.map((player) => ({ id: player.id })),
-        },
-        events: {
-          create: (() => {
-            // in order to record things under the correct half we must sort the
-            // entries by their timestamp and keep manual track of the rounds
-            let half = 0;
-            let rounds = 1;
+          players: {
+            connect: players.map((player) => ({ id: player.id })),
+          },
+          events: {
+            create: (() => {
+              // in order to record things under the correct half we must sort the
+              // entries by their timestamp and keep manual track of the rounds
+              let half = 0;
+              let rounds = 1;
 
-            return gameServer.scorebotEvents
-              .sort((a, b) => a.payload.timestamp.getTime() - b.payload.timestamp.getTime())
-              .map((event) => {
-                switch (event.type) {
-                  case Scorebot.EventIdentifier.PLAYER_ASSISTED: {
-                    const eventAssisted = event.payload as Scorebot.EventPayloadPlayerAssisted;
-                    const assist = players.find(
-                      (player) => player.name === eventAssisted.assist.name,
-                    );
-                    const victim = players.find(
-                      (player) => player.name === eventAssisted.victim.name,
-                    );
-                    return {
-                      half,
-                      payload: JSON.stringify(event),
-                      timestamp: eventAssisted.timestamp,
-                      assist: {
-                        connect: {
-                          id: assist?.id || profile.playerId,
+              return gameServer.scorebotEvents
+                .sort((a, b) => a.payload.timestamp.getTime() - b.payload.timestamp.getTime())
+                .map((event) => {
+                  switch (event.type) {
+                    case Scorebot.EventIdentifier.PLAYER_ASSISTED: {
+                      const eventAssisted = event.payload as Scorebot.EventPayloadPlayerAssisted;
+                      const assist = players.find(
+                        (player) => player.name === eventAssisted.assist.name,
+                      );
+                      const victim = players.find(
+                        (player) => player.name === eventAssisted.victim.name,
+                      );
+                      return {
+                        half,
+                        payload: JSON.stringify(event),
+                        timestamp: eventAssisted.timestamp,
+                        assist: {
+                          connect: {
+                            id: assist?.id || profile.playerId,
+                          },
                         },
-                      },
-                      game: {
-                        connect: {
-                          id: gameServer.matchGame.id,
+                        game: {
+                          connect: {
+                            id: gameServer.matchGame.id,
+                          },
                         },
-                      },
-                      victim: {
-                        connect: {
-                          id: victim?.id || profile.playerId,
+                        victim: {
+                          connect: {
+                            id: victim?.id || profile.playerId,
+                          },
                         },
-                      },
-                    };
-                  }
-                  case Scorebot.EventIdentifier.PLAYER_KILLED: {
-                    const eventKilled = event.payload as Scorebot.EventPayloadPlayerKilled;
-                    const attacker = players.find(
-                      (player) => player.name === eventKilled.attacker.name,
-                    );
-                    const victim = players.find(
-                      (player) => player.name === eventKilled.victim.name,
-                    );
-                    return {
-                      half,
-                      headshot: eventKilled.headshot,
-                      payload: JSON.stringify(event),
-                      timestamp: eventKilled.timestamp,
-                      weapon: eventKilled.weapon,
-                      attacker: {
-                        connect: {
-                          id: attacker?.id || profile.playerId,
+                      };
+                    }
+                    case Scorebot.EventIdentifier.PLAYER_KILLED: {
+                      const eventKilled = event.payload as Scorebot.EventPayloadPlayerKilled;
+                      const attacker = players.find(
+                        (player) => player.name === eventKilled.attacker.name,
+                      );
+                      const victim = players.find(
+                        (player) => player.name === eventKilled.victim.name,
+                      );
+                      return {
+                        half,
+                        headshot: eventKilled.headshot,
+                        payload: JSON.stringify(event),
+                        timestamp: eventKilled.timestamp,
+                        weapon: eventKilled.weapon,
+                        attacker: {
+                          connect: {
+                            id: attacker?.id || profile.playerId,
+                          },
                         },
-                      },
-                      game: {
-                        connect: {
-                          id: gameServer.matchGame.id,
+                        game: {
+                          connect: {
+                            id: gameServer.matchGame.id,
+                          },
                         },
-                      },
-                      victim: {
-                        connect: {
-                          id: victim?.id || profile.playerId,
+                        victim: {
+                          connect: {
+                            id: victim?.id || profile.playerId,
+                          },
                         },
-                      },
-                    };
-                  }
-                  default: {
-                    const eventRoundOver = event.payload as Scorebot.EventPayloadRoundOver;
-                    const currentHalf = half;
-                    const { maxRounds, maxRoundsOvertime } = settings.matchRules;
+                      };
+                    }
+                    default: {
+                      const eventRoundOver = event.payload as Scorebot.EventPayloadRoundOver;
+                      const currentHalf = half;
+                      const { maxRounds, maxRoundsOvertime } = settings.matchRules;
 
-                    // invert score on odd-numbered halves
-                    let invert = half % 2 === 1;
+                      // invert score on odd-numbered halves
+                      let invert = half % 2 === 1;
 
-                    // handle overtime conditions where we only swap
-                    // on 1st-half of odd-numbered segments
-                    //
-                    // [  /  ] [  /  ] [  /  ]
-                    //  ^           ^   ^
-                    //
-                    // when an overtime starts, the sides are not swapped, so
-                    // every odd-numbered overtime means teams have swapped
-                    if (rounds > maxRounds) {
-                      const roundsOvertime = rounds - maxRounds;
-                      const overtimeCount = Math.ceil(roundsOvertime / maxRoundsOvertime);
+                      // handle overtime conditions where we only swap
+                      // on 1st-half of odd-numbered segments
+                      //
+                      // [  /  ] [  /  ] [  /  ]
+                      //  ^           ^   ^
+                      //
+                      // when an overtime starts, the sides are not swapped, so
+                      // every odd-numbered overtime means teams have swapped
+                      if (rounds > maxRounds) {
+                        const roundsOvertime = rounds - maxRounds;
+                        const overtimeCount = Math.ceil(roundsOvertime / maxRoundsOvertime);
 
-                      if (overtimeCount % 2 === 1) {
-                        invert = half % 2 === 0; // swap on 1st-half
+                        if (overtimeCount % 2 === 1) {
+                          invert = half % 2 === 0; // swap on 1st-half
+                        }
+
+                        // figure out if we've reached half-time in this overtime segment
+                        const overtimeRound = ((roundsOvertime - 1) % maxRoundsOvertime) + 1;
+                        half =
+                          overtimeRound === maxRoundsOvertime / 2 ||
+                          overtimeRound === maxRoundsOvertime
+                            ? ++half
+                            : half;
+                      } else {
+                        half = rounds === maxRounds / 2 || rounds === maxRounds ? ++half : half;
                       }
 
-                      // figure out if we've reached half-time in this overtime segment
-                      const overtimeRound = ((roundsOvertime - 1) % maxRoundsOvertime) + 1;
-                      half =
-                        overtimeRound === maxRoundsOvertime / 2 ||
-                        overtimeRound === maxRoundsOvertime
-                          ? ++half
-                          : half;
-                    } else {
-                      half = rounds === maxRounds / 2 || rounds === maxRounds ? ++half : half;
+                      // update round value
+                      rounds += 1;
+
+                      // now we can return the data
+                      const winnerSideAtStart = invert
+                        ? 1 - eventRoundOver.winner
+                        : eventRoundOver.winner;
+                      const winnerTeamId =
+                        winnerSideAtStart === 0
+                          ? (sideTeamIds?.t ?? match.competitors[0].teamId)
+                          : (sideTeamIds?.ct ?? match.competitors[1].teamId);
+                      const winnerCompetitorId =
+                        match.competitors.find((competitor) => competitor.teamId === winnerTeamId)
+                          ?.id ??
+                        match.competitors[
+                          invert ? 1 - eventRoundOver.winner : eventRoundOver.winner
+                        ].id;
+
+                      return {
+                        half: currentHalf,
+                        payload: JSON.stringify(event),
+                        result: eventRoundOver.event,
+                        timestamp: eventRoundOver.timestamp,
+                        game: {
+                          connect: {
+                            id: gameServer.matchGame.id,
+                          },
+                        },
+                        winner: {
+                          connect: {
+                            id: winnerCompetitorId,
+                          },
+                        },
+                      };
                     }
-
-                    // update round value
-                    rounds += 1;
-
-                    // now we can return the data
-                    const winnerSideAtStart = invert
-                      ? 1 - eventRoundOver.winner
-                      : eventRoundOver.winner;
-                    const winnerTeamId =
-                      winnerSideAtStart === 0
-                        ? (sideTeamIds?.t ?? match.competitors[0].teamId)
-                        : (sideTeamIds?.ct ?? match.competitors[1].teamId);
-                    const winnerCompetitorId =
-                      match.competitors.find((competitor) => competitor.teamId === winnerTeamId)
-                        ?.id ??
-                      match.competitors[invert ? 1 - eventRoundOver.winner : eventRoundOver.winner]
-                        .id;
-
-                    return {
-                      half: currentHalf,
-                      payload: JSON.stringify(event),
-                      result: eventRoundOver.event,
-                      timestamp: eventRoundOver.timestamp,
-                      game: {
-                        connect: {
-                          id: gameServer.matchGame.id,
-                        },
-                      },
-                      winner: {
-                        connect: {
-                          id: winnerCompetitorId,
-                        },
-                      },
-                    };
                   }
-                }
-              });
-          })(),
+                });
+            })(),
+          },
         },
-      },
+      });
+      await persistMatchPlayerGameStats([match.id], tx);
     });
 
     if (matchCompleted) {
