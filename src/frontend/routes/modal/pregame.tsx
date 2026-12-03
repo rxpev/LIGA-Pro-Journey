@@ -641,7 +641,7 @@ export default function () {
     }
 
     api.matches
-      .recentPlayerRatings(teamIds, subMonths(state.profile.date, 3), state.profile.date)
+      .recentPlayerRatings(teamIds, subMonths(state.profile.date, 6), state.profile.date)
       .then(setRecentPlayerRatings);
   }, [match, state.profile]);
 
@@ -736,7 +736,7 @@ export default function () {
                                 className: recentPlayerRatings[player.id]
                                   ? getRatingColorClass(recentPlayerRatings[player.id].rating)
                                   : 'text-muted',
-                                subtitle: '(Past 3 months)',
+                                subtitle: '(Past 6 months)',
                                 title: 'Rating',
                                 value: recentPlayerRatings[player.id]
                                   ? recentPlayerRatings[player.id].rating.toFixed(2)
