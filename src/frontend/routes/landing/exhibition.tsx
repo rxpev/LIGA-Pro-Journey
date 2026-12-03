@@ -1148,11 +1148,15 @@ export default function () {
       deathmatchTPlayers.length &&
       deathmatchCTPlayers.length,
   );
-  const hasCompleteRoster = (roster: Array<number | null>) =>
-    roster
-      .slice(0, Constants.Application.SQUAD_MIN_LENGTH)
-      .filter((playerId) => Number.isInteger(playerId)).length ===
-    Constants.Application.SQUAD_MIN_LENGTH;
+  const hasSelectedPlayers = (roster: Array<number | null>) =>
+    roster.some((playerId) => Number.isInteger(playerId));
+  const canLaunchClassic = Boolean(
+    homeTeamId &&
+      awayTeamId &&
+      !hasDuplicateTeams &&
+      hasSelectedPlayers(homeRoster) &&
+      hasSelectedPlayers(awayRoster),
+  );
 
   const handleLaunchError = React.useCallback(
     async (error?: unknown) => {
@@ -1377,7 +1381,7 @@ export default function () {
   }, [awayTeam, getDefaultRoster, isChaosMode]);
 
   React.useEffect(() => {
-    if (!isChaosMode || !allPlayersPool.length || hasCompleteRoster(chaosHomeRoster)) {
+    if (!isChaosMode || !allPlayersPool.length || chaosHomeRoster.length) {
       return;
     }
 
@@ -1627,8 +1631,8 @@ export default function () {
     homeTeamId &&
       awayTeamId &&
       homeTeamId !== awayTeamId &&
-      hasCompleteRoster(chaosHomeRoster) &&
-      hasCompleteRoster(chaosAwayRoster) &&
+      hasSelectedPlayers(chaosHomeRoster) &&
+      hasSelectedPlayers(chaosAwayRoster) &&
       awayRosterPlayers.filter((player) => isAwperRole(player?.role)).length === 1,
   );
   const currentRosterPlayers = currentEditingRoster
@@ -2611,7 +2615,7 @@ export default function () {
               ? !canLaunchDeathmatch
               : isChaosMode
                 ? !canLaunchChaos
-                : hasDuplicateTeams
+                : !canLaunchClassic
           }
           onMouseDown={audioClick}
           onClick={() => {
@@ -2716,6 +2720,11 @@ export default function () {
               );
             }
 
+            if (!canLaunchClassic) {
+              audioNegativeAlert();
+              return;
+            }
+
             return runCustomGameLaunch(() =>
               api.play.exhibition(
                 {
@@ -2740,7 +2749,7 @@ export default function () {
                       Number.isInteger(playerId),
                     ),
                   },
-                ].filter((entry) => Number.isInteger(entry.teamId) && entry.playerIds.length),
+                ].filter((entry) => Number.isInteger(entry.teamId)),
                 spectating,
                 {
                   mode: selectedGameMode,
@@ -2830,6 +2839,12 @@ export default function () {
                 >
                   Shuffle Roster
                 </button>
+                {!isEditingChaos && (
+                  <p className="mt-2 text-sm opacity-70">
+                    Right-click a player to remove them. Empty slots stay empty when the match
+                    starts. Keep at least one player on each team.
+                  </p>
+                )}
               </article>
               <article className="flex min-h-0 flex-col">
                 <p className="mb-2 font-semibold">Choose Replacement</p>

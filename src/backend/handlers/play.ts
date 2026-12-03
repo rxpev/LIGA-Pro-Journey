@@ -1216,7 +1216,7 @@ export default function () {
 
           const override = rosterOverrides.find((entry) => entry.teamId === team.id);
 
-          if (!override?.playerIds?.length) {
+          if (!override) {
             return team;
           }
 
@@ -1234,19 +1234,15 @@ export default function () {
           const forcedPlayers = rosterIds
             .map((playerId) => teamPlayerMap.get(playerId) || externalPlayerMap.get(playerId))
             .filter((player): player is (typeof team.players)[number] => Boolean(player));
-          const fallbackPlayers =
-            customGameOptions.mode === 'chaos'
-              ? []
-              : team.players
-                  .filter((player) => !rosterIds.includes(player.id))
-                  .slice(0, Math.max(0, maxRosterSize - forcedPlayers.length));
-          let lineup = [...forcedPlayers, ...fallbackPlayers].slice(0, maxRosterSize);
+          // An override is the complete selection, including deliberately empty slots.
+          let lineup = forcedPlayers;
 
           if (!spectating && team.id === teamId && customGameOptions.mode === 'chaos') {
             const controlPlayer =
-              team.players.find((player) => !rosterIds.includes(player.id))?.id ||
-              team.players[0]?.id ||
-              null;
+              (includesYou
+                ? team.players.find((player) => !rosterIds.includes(player.id))?.id ||
+                  team.players[0]?.id
+                : lineup[0]?.id) || null;
             selectedUserPlayerId = controlPlayer;
 
             if (includesYou && controlPlayer) {
@@ -1271,7 +1267,7 @@ export default function () {
             );
             const sourceIdx = awperIdx >= 0 ? awperIdx : 0;
 
-            if (lineup.length > 0 && includesYou) {
+            if (includesYou) {
               const controlPlayer =
                 team.players.find((player) => !rosterIds.includes(player.id)) ||
                 team.players[sourceIdx] ||
@@ -1322,6 +1318,10 @@ export default function () {
             )
             .slice(0, maxRosterSize - away.players.length);
           away.players = [...away.players, ...awayFallback];
+        }
+
+        if (!home.players.length || !away.players.length) {
+          throw new Error('Select at least one player for each team.');
         }
 
         // grab user's chosen team
