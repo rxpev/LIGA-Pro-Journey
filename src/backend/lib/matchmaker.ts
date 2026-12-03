@@ -1,5 +1,6 @@
 import type { PrismaClient, Player, Prisma } from "@prisma/client";
 import { shuffle } from "lodash";
+import { selectFaceitCandidates } from "./faceit-selection";
 import { levelFromElo } from "@liga/backend/lib/levels";
 import { calculatePlacement, getCompletedPlacementMatches, FACEIT_FIRST_LOBBY_ELO } from "@liga/backend/lib/faceit-placement";
 
@@ -40,17 +41,10 @@ export interface MatchRoom {
 }
 
 export class FaceitMatchmaker {
-  static BASE_ELO_RANGE = 250;
-  static MAX_ELO_RANGE = 700;
-  static ELO_RANGE_STEP = 100;
-
-  private static async getBotsNearElo(
+  private static async getRegionalBots(
     prisma: PrismaClient,
-    targetElo: number,
-    needed: number,
     federationId: number
   ): Promise<BotCandidate[]> {
-
     const regionalWhere: Prisma.PlayerWhereInput = {
       OR: [
         {
@@ -69,80 +63,14 @@ export class FaceitMatchmaker {
       ],
     };
 
-    const [lowestEloBot, highestEloBot] = await Promise.all([
-      prisma.player.findFirst({
-        where: {
-          userControlled: false,
-          ...regionalWhere,
-        },
-        select: { elo: true },
-        orderBy: { elo: "asc" },
-      }),
-      prisma.player.findFirst({
-        where: {
-          userControlled: false,
-          ...regionalWhere,
-        },
-        select: { elo: true },
-        orderBy: { elo: "desc" },
-      }),
-    ]);
-
-    if (!lowestEloBot || !highestEloBot) return [];
-
-    const maxNeededRange = Math.max(
-      Math.abs(targetElo - lowestEloBot.elo),
-      Math.abs(highestEloBot.elo - targetElo)
-    );
-
-    let range = this.BASE_ELO_RANGE;
-    let bots: BotCandidate[] = [];
-
-    while (bots.length < needed) {
-      const candidates = await prisma.player.findMany({
-        where: {
-          userControlled: false,
-          ...regionalWhere,
-          elo: {
-            gte: targetElo - range,
-            lte: targetElo + range,
-          },
-        },
-        include: {
-          country: {
-            include: {
-              continent: true,
-            },
-          },
-          team: {
-            include: {
-              country: {
-                include: {
-                  continent: true,
-                },
-              },
-            },
-          },
-        },
-        take: needed * 30,
-      });
-
-      bots = [...candidates].sort(
-        (a, b) => Math.abs(a.elo - targetElo) - Math.abs(b.elo - targetElo)
-      );
-
-      if (bots.length >= needed) break;
-      if (range >= maxNeededRange) break;
-
-      const nextRange =
-        range < this.MAX_ELO_RANGE
-          ? Math.min(range + this.ELO_RANGE_STEP, this.MAX_ELO_RANGE)
-          : range + this.ELO_RANGE_STEP;
-
-      range = Math.min(nextRange, maxNeededRange);
-    }
-
-    return bots;
+    // Select from every regional bot so database ordering cannot hide candidates.
+    return prisma.player.findMany({
+      where: { userControlled: false, ...regionalWhere },
+      include: {
+        country: { include: { continent: true } },
+        team: { include: { country: { include: { continent: true } } } },
+      },
+    });
   }
 
   private static expectedWin(eloA: number, eloB: number) {
@@ -342,9 +270,9 @@ export class FaceitMatchmaker {
     // -------------------------------------------------
     // 3. Get bots in region & Elo range
     // -------------------------------------------------
-    const bots = await this.getBotsNearElo(prisma, queueElo, 100, federationId);
+    const bots = await this.getRegionalBots(prisma, federationId);
 
-    if (bots.length < 10) {
+    if (bots.length < 9) {
       throw new Error("FACEIT_NOT_ENOUGH_SIMILAR_SKILL_PLAYERS");
     }
 
@@ -380,7 +308,7 @@ export class FaceitMatchmaker {
     // -------------------------------------------------
     // 6. Pick EXACT snipers needed
     // -------------------------------------------------
-    const selectedSnipers = shuffle(awpers).slice(0, totalSnipersNeeded);
+    const selectedSnipers = shuffle(selectFaceitCandidates(awpers, queueElo, totalSnipersNeeded));
 
     const userTeamSnipers = selectedSnipers.slice(0, snipersForUserTeam);
     const enemyTeamSnipers = selectedSnipers.slice(snipersForUserTeam);
@@ -391,7 +319,12 @@ export class FaceitMatchmaker {
     const remainingUserSlots = 4 - userTeamSnipers.length;
     const remainingEnemySlots = 5 - enemyTeamSnipers.length;
 
-    const shuffledRiflers = shuffle(riflers);
+    const shuffledRiflers = shuffle(selectFaceitCandidates(
+      riflers, queueElo, remainingUserSlots + remainingEnemySlots
+    ));
+    if (shuffledRiflers.length < remainingUserSlots + remainingEnemySlots) {
+      throw new Error("FACEIT_NOT_ENOUGH_SIMILAR_SKILL_PLAYERS");
+    }
 
     const userTeamRiflers = shuffledRiflers.slice(0, remainingUserSlots);
     const enemyTeamRiflers = shuffledRiflers.slice(
