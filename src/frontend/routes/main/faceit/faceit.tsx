@@ -11,6 +11,7 @@ import {
   faceitQueueResolving,
 } from '@liga/frontend/redux/actions';
 import { shuffle } from 'lodash';
+import { levelFromElo } from '@liga/backend/lib/levels';
 
 import Scoreboard from './scoreboard';
 
@@ -575,10 +576,11 @@ export default function Faceit(): JSX.Element {
               const fresh = freshById.get(Number(member?.id));
               if (!fresh) return member as MatchPlayer;
 
+              const memberElo = Number.isFinite(Number(fresh.elo)) ? Number(fresh.elo) : member.elo;
               return {
                 ...member,
-                elo: Number.isFinite(Number(fresh.elo)) ? Number(fresh.elo) : member.elo,
-                level: Number.isFinite(Number(fresh.level)) ? Number(fresh.level) : member.level,
+                elo: memberElo,
+                level: levelFromElo(memberElo),
                 role: fresh.role ?? member.role,
                 countryId: fresh.countryId ?? member.countryId,
                 teamId: fresh.teamId ?? member.teamId,
@@ -1723,7 +1725,7 @@ export function FaceitHeader({
             name: player.name,
             countryId: player.countryId ?? 0,
             elo: Number(player.elo ?? 1000),
-            level: Number(player.level ?? 0),
+            level: levelFromElo(Number(player.elo ?? 1000)),
             role: player.role,
             teamId: player.teamId ?? null,
             teamCountryId: player.team?.countryId ?? null,
