@@ -2050,7 +2050,7 @@ export default function () {
                   <p className="text-muted">
                     {relatedPlayer
                       ? `No ${filter === 'ALL' ? 'top stories' : filter.toLowerCase()} related to ${relatedPlayer.name || `Player #${relatedPlayer.id}`}.`
-                      : 'No stories yet. Run the generator to test the feed.'}
+                      : 'No news yet'}
                   </p>
                 </article>
               )}

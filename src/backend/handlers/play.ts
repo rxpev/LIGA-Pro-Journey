@@ -1320,12 +1320,15 @@ export default function () {
           away.players = [...away.players, ...awayFallback];
         }
 
-        if (!home.players.length || !away.players.length) {
-          throw new Error('Select at least one player for each team.');
-        }
-
         // grab user's chosen team
         const userTeam = [home, away].find((team) => team.id === teamId);
+
+        if (!userTeam || (!spectating && !userTeam.players.length)) {
+          throw new Error('Select a player on your team to control.');
+        }
+        if (!home.players.length && !away.players.length) {
+          throw new Error('Select at least one player to spectate.');
+        }
 
         // load federation and tier info
         const federation = await DatabaseClient.prisma.federation.findFirst({

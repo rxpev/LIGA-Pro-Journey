@@ -1154,8 +1154,9 @@ export default function () {
     homeTeamId &&
       awayTeamId &&
       !hasDuplicateTeams &&
-      hasSelectedPlayers(homeRoster) &&
-      hasSelectedPlayers(awayRoster),
+      (spectating
+        ? hasSelectedPlayers(homeRoster) || hasSelectedPlayers(awayRoster)
+        : hasSelectedPlayers(homeRoster)),
   );
 
   const handleLaunchError = React.useCallback(
@@ -1632,8 +1633,8 @@ export default function () {
       awayTeamId &&
       homeTeamId !== awayTeamId &&
       hasSelectedPlayers(chaosHomeRoster) &&
-      hasSelectedPlayers(chaosAwayRoster) &&
-      awayRosterPlayers.filter((player) => isAwperRole(player?.role)).length === 1,
+      (!hasSelectedPlayers(chaosAwayRoster) ||
+        awayRosterPlayers.filter((player) => isAwperRole(player?.role)).length === 1),
   );
   const currentRosterPlayers = currentEditingRoster
     .map((playerId) => {
@@ -2701,7 +2702,7 @@ export default function () {
                         Number.isInteger(playerId),
                       ),
                     },
-                  ].filter((entry) => Number.isInteger(entry.teamId) && entry.playerIds.length),
+                  ].filter((entry) => Number.isInteger(entry.teamId)),
                   false,
                   {
                     mode: 'chaos',
@@ -2839,12 +2840,6 @@ export default function () {
                 >
                   Shuffle Roster
                 </button>
-                {!isEditingChaos && (
-                  <p className="mt-2 text-sm opacity-70">
-                    Right-click a player to remove them. Empty slots stay empty when the match
-                    starts. Keep at least one player on each team.
-                  </p>
-                )}
               </article>
               <article className="flex min-h-0 flex-col">
                 <p className="mb-2 font-semibold">Choose Replacement</p>
