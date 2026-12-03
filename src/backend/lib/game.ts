@@ -65,6 +65,7 @@ const LAN_TIER_SLUGS = new Set<string>([
 const CSGO_TEAM_LOGOS_DIR = 'materials/panorama/images/tournaments/teams';
 const CSGO_BOT_STUFF_PLUGIN = 'addons/sourcemod/plugins/bot_stuff.smx';
 const CSGO_BOT_STUFF_DM_PLUGIN = 'addons/sourcemod/plugins/dm/bot_stuff.smx';
+const CSGO_CLIENT_CONFIG = 'lpj_client.cfg';
 
 const WORLD_SERVER_HOSTNAME_BY_TIER: Partial<Record<Constants.TierSlug, string>> = {
   [Constants.TierSlug.BLAST_FINALS]: 'BLAST Finals',
@@ -1837,6 +1838,39 @@ End\n
   private async launchClientCSGO() {
     this.clientLaunchedViaSteam = false;
 
+    const resolvedSteamPath = this.settings.general.steamPath || (await discoverSteamPath());
+    let gameLibrary = this.settings.general.gamePath;
+
+    if (!gameLibrary) {
+      try {
+        gameLibrary = await discoverGamePath(
+          this.settings.general.game,
+          resolvedSteamPath || undefined,
+        );
+        this.settings.general.gamePath = gameLibrary;
+      } catch (_) {
+        // Keep the existing Steam launch fallback when the installation cannot be found.
+      }
+    }
+
+    const clientConfigArgs: string[] = [];
+    if (gameLibrary) {
+      const source = path.join(this.resourcesPath, 'csgo', 'cfg', CSGO_CLIENT_CONFIG);
+      const target = path.join(
+        gameLibrary,
+        Constants.GameSettings.CSGO_BASEDIR,
+        Constants.GameSettings.CSGO_GAMEDIR,
+        'cfg',
+        CSGO_CLIENT_CONFIG,
+      );
+      await fs.promises.mkdir(path.dirname(target), { recursive: true });
+      await fs.promises.copyFile(source, target);
+      clientConfigArgs.push('+exec', CSGO_CLIENT_CONFIG);
+      this.log.info(`Installed CS:GO client config: ${target}`);
+    } else {
+      this.log.warn('Unable to locate the CS:GO client; automatic slow reload binding was skipped.');
+    }
+
     const defaultArgs = [
       '-insecure',
       '-novid',
@@ -1849,30 +1883,16 @@ End\n
       '128',
     ];
 
-    const launchArgs = [...defaultArgs, ...this.userArgs];
+    const launchArgs = [...defaultArgs, ...this.userArgs, ...clientConfigArgs];
 
     if (is.osx()) {
       this.clientLaunchedViaSteam = true;
       gameClientProcess = spawn(
         'open',
-        [`steam://rungameid/${Constants.GameSettings.CSGO_APPID}//'${defaultArgs.join(' ')}'`],
+        [`steam://rungameid/${Constants.GameSettings.CSGO_APPID}//'${launchArgs.join(' ')}'`],
         { shell: true },
       );
     } else {
-      const resolvedSteamPath = this.settings.general.steamPath || (await discoverSteamPath());
-      let gameLibrary = this.settings.general.gamePath;
-
-      if (!gameLibrary) {
-        try {
-          gameLibrary = await discoverGamePath(
-            this.settings.general.game,
-            resolvedSteamPath || undefined,
-          );
-          this.settings.general.gamePath = gameLibrary;
-        } catch (_) {
-          // fallback to Steam launch below
-        }
-      }
       if (gameLibrary) {
         const gameInstallPath = path.join(gameLibrary, Constants.GameSettings.CSGO_BASEDIR);
         const gameExecutable = path.join(gameInstallPath, Constants.GameSettings.CSGO_EXE);

@@ -38,6 +38,7 @@ const config: ForgeConfig = {
       './src/resources/regens',
       './src/resources/audio',
       './src/resources/fonts',
+      './src/resources/csgo',
     ],
     icon: './src/frontend/assets/icon',
   },
