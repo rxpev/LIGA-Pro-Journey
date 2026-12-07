@@ -997,11 +997,33 @@ function getCalendarPlayerPerformance(
   player: CalendarMatchDetails['players'][number],
   events: CalendarMatchDetails['events'],
 ) {
-  const kills = events.filter((event) => event.attackerId === player.id);
-  const assists = events.filter((event) => event.assistId === player.id);
-  const deaths = events.filter((event) => event.victimId === player.id && !event.assistId);
+  const killOrAssistEvents = events.filter((event) => event.weapon !== null || event.assistId);
+  const kills = killOrAssistEvents.filter((event) => event.attackerId === player.id);
+  const assists = killOrAssistEvents.filter((event) => event.assistId === player.id);
+  const deaths = killOrAssistEvents.filter(
+    (event) => event.victimId === player.id && !event.assistId,
+  );
   const headshots = kills.filter((event) => event.headshot);
   const kd = kills.length - deaths.length;
+  const eventsByGame = new Map<number | null, typeof killOrAssistEvents>();
+
+  for (const event of killOrAssistEvents) {
+    const gameEvents = eventsByGame.get(event.gameId) || [];
+    gameEvents.push(event);
+    eventsByGame.set(event.gameId, gameEvents);
+  }
+
+  // Match the postgame overview: rate each map independently, then average the
+  // map ratings. The K/D/A columns above still show totals across the series.
+  const mapRatings = [...eventsByGame.values()].map((gameEvents) => {
+    const gameKills = gameEvents.filter((event) => event.attackerId === player.id).length;
+    const gameAssists = gameEvents.filter((event) => event.assistId === player.id).length;
+    const gameDeaths = gameEvents.filter(
+      (event) => event.victimId === player.id && !event.assistId,
+    ).length;
+
+    return Util.getPlayerRating(gameKills, gameDeaths, gameAssists);
+  });
 
   return {
     assists: assists.length,
@@ -1009,7 +1031,9 @@ function getCalendarPlayerPerformance(
     headshots: Math.round((headshots.length / (kills.length || 1)) * 100),
     kd,
     kills: kills.length,
-    rating: Util.getPlayerRating(kills.length, deaths.length, assists.length),
+    rating: mapRatings.length
+      ? mapRatings.reduce((sum, rating) => sum + rating, 0) / mapRatings.length
+      : Util.getPlayerRating(kills.length, deaths.length, assists.length),
   };
 }
 
