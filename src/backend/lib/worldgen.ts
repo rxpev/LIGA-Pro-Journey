@@ -14246,12 +14246,19 @@ async function processUserAcademyPromotion(now: Date) {
   const profile = await prisma.profile.findFirst({
     include: {
       player: true,
-      team: { include: { parentTeam: { include: { personas: true, players: true } } } },
+      team: { include: { parentTeam: true } },
     },
   });
   const player = profile?.player;
   const academy = profile?.team;
-  const parent = academy?.parentTeam;
+  // Profile eager loading supplies parentTeam without its roster, so load the
+  // parent directly before promotion logic filters its players.
+  const parent = academy?.parentTeamId
+    ? await prisma.team.findUnique({
+        where: { id: academy.parentTeamId },
+        include: { players: true },
+      })
+    : null;
   if (!profile || !player || !academy?.parentTeamId || !parent || !player.academyPromotionClause) {
     return;
   }
