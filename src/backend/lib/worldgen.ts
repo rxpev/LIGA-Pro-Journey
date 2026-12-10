@@ -282,8 +282,14 @@ import {
   getPassiveTierWeights,
   getOfficialScoutingPlan,
   getOfficialScoutingQuality,
+  getOfficialScoutingTierMultiplier,
+  getOfficialScoutingCompetitionPrestige,
+  filterOfficialScoutingMapsForTier,
+  summarizeOfficialScoutingMaps,
+  hasMinimumOfficialScoutingEvidence,
   hasOfficialScoutingCapacity,
   OfficialScoutingEvidence,
+  OfficialScoutingMapEvidence,
 } from './passive-scouting';
 import {
   ACADEMY_PROMOTION_COOLDOWN_DAYS,
@@ -5374,17 +5380,20 @@ type OfficialScoutingMapRow = {
 };
 
 function getOfficialEventPrestige(row: OfficialScoutingMapRow) {
-  const tierIndex = Constants.Prestige.indexOf(row.tierSlug as TierSlug);
-  const tierMultiplier = tierIndex >= 0 ? ([0.65, 0.8, 1, 1.2, 1.4][tierIndex] ?? 1) : 1;
-  const eventMultiplier = extensionCompetitionPrestige(row.tierSlug, row.tournament ?? '');
+  const tierMultiplier = getOfficialScoutingTierMultiplier(row.tierSlug);
+  const eventMultiplier = getOfficialScoutingCompetitionPrestige(
+    row.tierSlug,
+    row.tournament ?? '',
+  );
   const lanMultiplier = row.lan ? 1.2 : 1;
-  return tierMultiplier * eventMultiplier * lanMultiplier;
+  return {
+    tierPrestige: tierMultiplier,
+    competitionPrestige: eventMultiplier,
+    eventPrestige: tierMultiplier * eventMultiplier * lanMultiplier,
+  };
 }
 
-export async function computeOfficialScoutingEvidence(
-  playerId: number,
-  now: Date,
-): Promise<OfficialScoutingEvidence> {
+async function getOfficialScoutingMapEvidence(playerId: number): Promise<OfficialScoutingMapEvidence[]> {
   await backfillMissingMatchPlayerGameStats();
   const rows = await DatabaseClient.prisma.$queryRaw<OfficialScoutingMapRow[]>(Prisma.sql`
     SELECT
@@ -5409,38 +5418,38 @@ export async function computeOfficialScoutingEvidence(
     LIMIT 40
   `);
 
-  if (!rows.length) {
-    return {
-      maps: 0,
-      matches: 0,
-      rating: null,
-      daysSinceLastMatch: null,
-      lanMapShare: 0,
-      eventPrestige: 0,
-    };
-  }
+  return rows.map((row) => ({
+    matchId: row.matchId,
+    date: row.date,
+    rating: Util.getPlayerRating(row.kills, row.deaths, row.assists),
+    ...getOfficialEventPrestige(row),
+    lan: row.lan,
+  }));
+}
 
-  let weightedRating = 0;
-  let weightedPrestige = 0;
-  let totalWeight = 0;
-  let lanMaps = 0;
-  rows.forEach((row, index) => {
-    // The newest map receives twice the weight of the oldest map in the sample.
-    const weight = 2 - index / Math.max(1, rows.length - 1);
-    weightedRating += Util.getPlayerRating(row.kills, row.deaths, row.assists) * weight;
-    weightedPrestige += getOfficialEventPrestige(row) * weight;
-    totalWeight += weight;
-    if (row.lan) lanMaps += 1;
-  });
-
+export async function computeOfficialScoutingEvidenceByTier(playerId: number, now: Date) {
+  const rows = await getOfficialScoutingMapEvidence(playerId);
+  const byTier = Object.fromEntries(
+    Constants.Prestige.map((_, tierIndex) => [
+      tierIndex,
+      summarizeOfficialScoutingMaps(
+        filterOfficialScoutingMapsForTier(rows, tierIndex),
+        now,
+      ),
+    ]),
+  ) as Record<number, OfficialScoutingEvidence>;
   return {
-    maps: rows.length,
-    matches: new Set(rows.map((row) => row.matchId)).size,
-    rating: weightedRating / totalWeight,
-    daysSinceLastMatch: Math.max(0, differenceInDays(now, new Date(rows[0].date))),
-    lanMapShare: lanMaps / rows.length,
-    eventPrestige: weightedPrestige / totalWeight,
+    overall: summarizeOfficialScoutingMaps(rows, now),
+    byTier,
   };
+}
+
+export async function computeOfficialScoutingEvidence(
+  playerId: number,
+  now: Date,
+): Promise<OfficialScoutingEvidence> {
+  const evidence = await computeOfficialScoutingEvidenceByTier(playerId, now);
+  return evidence.overall;
 }
 
 /**
@@ -5615,16 +5624,13 @@ export async function onPlayerScoutingCheck(entry: Calendar) {
     : [];
   const titleReputation = recentTitles.reduce(
     (sum, competition) =>
-      sum + extensionCompetitionPrestige(competition.tier.slug, competition.tournament ?? ''),
+      sum +
+      getOfficialScoutingCompetitionPrestige(
+        competition.tier.slug,
+        competition.tournament ?? '',
+      ),
     0,
   );
-  const officialEvidence = await computeOfficialScoutingEvidence(profile.playerId, profile.date);
-  const scoutingQuality = getOfficialScoutingQuality({
-    evidence: officialEvidence,
-    promotionCount,
-    titleReputation,
-    majorWinner: hasWonMajorAnyTeam,
-  });
 
   // User federation (prefer the profile include; fallback to country lookup).
   let userFedId: number | null =
@@ -5639,6 +5645,39 @@ export async function onPlayerScoutingCheck(entry: Calendar) {
   const disabledTiers = userFedSlug
     ? (Constants.LeagueTierDisabledByFederation[userFedSlug] ?? [])
     : [];
+
+  const officialEvidenceByTier = await computeOfficialScoutingEvidenceByTier(
+    profile.playerId,
+    profile.date,
+  );
+  const possibleTierWeights = getPassiveTierWeights({ level: careerLevel, attention: 0.5 });
+  const evidenceEligibleTierIdxs = Object.entries(possibleTierWeights)
+    .filter(([slug, weight]) => {
+      const tierIndex = Constants.Prestige.indexOf(slug as TierSlug);
+      return (
+        Number(weight) > 0 &&
+        tierIndex >= 0 &&
+        !disabledTiers.includes(slug as TierSlug) &&
+        hasMinimumOfficialScoutingEvidence(officialEvidenceByTier.byTier[tierIndex])
+      );
+    })
+    .map(([slug]) => Constants.Prestige.indexOf(slug as TierSlug))
+    .sort((a, b) => a - b);
+  const scoutingEvidenceTierIdx = evidenceEligibleTierIdxs[evidenceEligibleTierIdxs.length - 1] ?? -1;
+  const officialEvidence =
+    scoutingEvidenceTierIdx >= 0
+      ? officialEvidenceByTier.byTier[scoutingEvidenceTierIdx]
+      : officialEvidenceByTier.overall;
+  const scoutingQuality =
+    scoutingEvidenceTierIdx >= 0
+      ? getOfficialScoutingQuality({
+          evidence: officialEvidence,
+          promotionCount,
+          titleReputation,
+          majorWinner: hasWonMajorAnyTeam,
+        })
+      : 0;
+
   const passiveTierWeights = getPassiveTierWeights({
     level: careerLevel,
     attention: scoutingQuality,
@@ -5649,11 +5688,19 @@ export async function onPlayerScoutingCheck(entry: Calendar) {
       .map(([slug, weight]) => [String(Constants.Prestige.indexOf(slug as TierSlug)), weight]),
   ) as Record<string, number>;
   tierWeights = Object.fromEntries(
-    Object.entries(tierWeights).filter(([tier, weight]) => Number(tier) >= 0 && weight > 0),
+    Object.entries(tierWeights).filter(
+      ([tier, weight]) =>
+        Number(tier) >= 0 &&
+        weight > 0 &&
+        evidenceEligibleTierIdxs.includes(Number(tier)),
+    ),
   );
   if (!Object.keys(tierWeights).length) {
     const fallbackTier = disabledTiers.includes(TierSlug.LEAGUE_MAIN) ? idxAdv : baselineTierIdx;
-    tierWeights = { [String(Math.max(idxOpen, fallbackTier))]: 100 };
+    const supportedFallbackTier = Math.max(idxOpen, fallbackTier);
+    if (evidenceEligibleTierIdxs.includes(supportedFallbackTier)) {
+      tierWeights = { [String(supportedFallbackTier)]: 100 };
+    }
   }
   const eligibleTierIdxs = Object.keys(tierWeights)
     .map(Number)
@@ -5662,8 +5709,11 @@ export async function onPlayerScoutingCheck(entry: Calendar) {
   const proLowRankOnly = careerPeakTierIdx < idxPro && !hasWonMajorAnyTeam;
 
   Engine.Runtime.Instance.log.debug(
-    'PlayerScoutingCheck: level=%s officialMatches=%d maps=%d rating=%s recencyDays=%s lanShare=%s eventPrestige=%s quality=%s promotions=%d titles=%d majorWinner=%s eligible=%s',
+    'PlayerScoutingCheck: level=%s evidenceTier=%s officialMatches=%d maps=%d rating=%s recencyDays=%s lanShare=%s eventPrestige=%s quality=%s promotions=%d titles=%d majorWinner=%s eligible=%s',
     careerLevel,
+    scoutingEvidenceTierIdx >= 0
+      ? Constants.Prestige[scoutingEvidenceTierIdx]
+      : 'none',
     officialEvidence.matches,
     officialEvidence.maps,
     officialEvidence.rating?.toFixed(2) ?? 'n/a',
@@ -5687,6 +5737,12 @@ export async function onPlayerScoutingCheck(entry: Calendar) {
         where: { id: player.id },
         data: { passiveOfferSeason: currentSeason, passiveOffersThisSeason: 0 },
       });
+    }
+    if (!eligibleTierIdxs.length) {
+      Engine.Runtime.Instance.log.debug(
+        'PlayerScoutingCheck: no eligible offer tier has enough comparable official match evidence.',
+      );
+      return Promise.resolve();
     }
     const scoutingPlan = getOfficialScoutingPlan({
       evidence: officialEvidence,
@@ -5745,6 +5801,22 @@ export async function onPlayerScoutingCheck(entry: Calendar) {
 
     let pickedTierIdx = Number(Chance.roll(tierWeights));
     let pickedTierSlug = Constants.Prestige[pickedTierIdx] as TierSlug;
+    const pickedTierEvidence = officialEvidenceByTier.byTier[pickedTierIdx];
+    if (!hasMinimumOfficialScoutingEvidence(pickedTierEvidence)) {
+      Engine.Runtime.Instance.log.debug(
+        'PlayerScoutingCheck: selected tier has insufficient comparable official match evidence (tier=%s maps=%d matches=%d).',
+        pickedTierSlug,
+        pickedTierEvidence.maps,
+        pickedTierEvidence.matches,
+      );
+      return Promise.resolve();
+    }
+    const offerScoutingQuality = getOfficialScoutingQuality({
+      evidence: pickedTierEvidence,
+      promotionCount,
+      titleReputation,
+      majorWinner: hasWonMajorAnyTeam,
+    });
 
     const playerCountryContext = player.countryId
       ? await prisma.country.findFirst({
@@ -5835,7 +5907,7 @@ export async function onPlayerScoutingCheck(entry: Calendar) {
       const sortedDesc = [...pool].sort((a, b) => (b.elo ?? 0) - (a.elo ?? 0));
       const topCount = Math.max(3, Math.floor(sortedDesc.length * 0.2));
       pool = sortedDesc.slice(0, topCount);
-    } else if (scoutingQuality >= 0.75) {
+    } else if (offerScoutingQuality >= 0.75) {
       // Strong performance or reputation: bias toward top teams in that tier.
       const sortedDesc = [...pool].sort((a, b) => (b.elo ?? 0) - (a.elo ?? 0));
       const topCount = Math.max(3, Math.floor(sortedDesc.length * 0.25));
@@ -5853,18 +5925,18 @@ export async function onPlayerScoutingCheck(entry: Calendar) {
     const baseWages = player.wages ?? 0;
     const baseCost = player.cost ?? 0;
 
-    let wageMult = 0.9 + scoutingQuality * 0.25; // 0.90..1.15
+    let wageMult = 0.9 + offerScoutingQuality * 0.25; // 0.90..1.15
     if (!player.starter) wageMult *= 0.9;
     if (player.transferListed) wageMult *= 0.85;
 
     const wages = Math.max(0, Math.round(baseWages * wageMult));
     const cost = isTeamless
       ? 0
-      : Math.max(0, Math.round(baseCost * (0.95 + scoutingQuality * 0.15)));
+      : Math.max(0, Math.round(baseCost * (0.95 + offerScoutingQuality * 0.15)));
     const permanentTeamStints = careerStints.length;
     const permanentChance = getPassivePermanentOfferChance({
       level: careerLevel,
-      attention: scoutingQuality,
+      attention: offerScoutingQuality,
       permanentStints: permanentTeamStints,
     });
     const wantsTrial = isTeamless && !Chance.rollD2(permanentChance);
@@ -5876,7 +5948,7 @@ export async function onPlayerScoutingCheck(entry: Calendar) {
         role === UserRole.AWPER ? isSniperRole(candidate.role) : !isSniperRole(candidate.role),
       ) ?? replacementCandidates[0];
     const isTrial = wantsTrial && !!replacedPlayer;
-    const response = directOfferResponse(scoutingQuality);
+    const response = directOfferResponse(offerScoutingQuality);
     const contractMonths = rollDirectContractMonths(pickedTierSlug, response);
     const clauses = rollContractClauses(response, player.role);
     const copyVariant = random(0, 1);
@@ -5886,13 +5958,13 @@ export async function onPlayerScoutingCheck(entry: Calendar) {
     const trialSeries = isTrial ? rollFaceitTrialSeries() : null;
     const trialGoal = isTrial ? rollFaceitTrialGoal(role) : null;
     const trialBand =
-      scoutingQuality >= 0.85
+      offerScoutingQuality >= 0.85
         ? 'absurd'
-        : scoutingQuality >= 0.7
+        : offerScoutingQuality >= 0.7
           ? 'excellent'
-          : scoutingQuality >= 0.55
+          : offerScoutingQuality >= 0.55
             ? 'good'
-            : scoutingQuality >= 0.4
+            : offerScoutingQuality >= 0.4
               ? 'adequate'
               : 'poor';
 
@@ -5996,9 +6068,9 @@ export async function onPlayerScoutingCheck(entry: Calendar) {
       wages,
       cost,
       scoutingPlan.weeklyChance.toFixed(1),
-      officialEvidence.rating?.toFixed(2) ?? 'n/a',
-      officialEvidence.maps,
-      officialEvidence.matches,
+      pickedTierEvidence.rating?.toFixed(2) ?? 'n/a',
+      pickedTierEvidence.maps,
+      pickedTierEvidence.matches,
       permanentChance,
     );
 
@@ -6299,17 +6371,6 @@ type ExtensionEvaluation = {
   worldRanking: number;
 };
 
-function extensionCompetitionPrestige(slug: string, name: string) {
-  const label = `${slug} ${name}`.toLowerCase();
-  if (label.includes('major') && !label.includes('qualifier')) return 1.5;
-  if (label.includes('cologne') || label.includes('katowice') || label.includes('blast:final')) {
-    return 1.3;
-  }
-  if (label.includes('pro') || label.includes('premier')) return 1.15;
-  if (label.includes('qualifier')) return 0.9;
-  return 1;
-}
-
 async function computeRecentPlayerRating(playerId: number, teamId: number, mapLimit: number) {
   await backfillMissingMatchPlayerGameStats();
   const rows = await DatabaseClient.prisma.$queryRaw<
@@ -6404,7 +6465,7 @@ async function computeCompetitionAchievementScore(profile: any, teamId: number) 
       1 + field.filter((entry) => (entry.team?.elo ?? 1000) > teamElo).length;
     const actualStrength = 1 - (result.position - 1) / (field.length - 1);
     const expectedStrength = 1 - (expectedPosition - 1) / (field.length - 1);
-    const prestige = extensionCompetitionPrestige(
+    const prestige = getOfficialScoutingCompetitionPrestige(
       competition.tier.slug,
       competition.tournament ?? competition.tier.name,
     );

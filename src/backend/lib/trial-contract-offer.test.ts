@@ -89,16 +89,15 @@ assert.notEqual(
     variant: 1,
   }),
 );
-assert.match(
-  getDirectContractOpening({
+const leagueOfferCopy = getDirectContractOpening({
     response: 3,
     source: 'LEAGUE',
     teamName: 'ALGO',
     previousTierName: 'Main',
     variant: 1,
-  }),
-  /Main/,
-);
+  });
+assert.match(leagueOfferCopy, /shown recently/);
+assert.doesNotMatch(leagueOfferCopy, /Main/);
 assert.match(
   getDirectContractChatMessage('USER X', 'COACH X', 'ALGO'),
   /recruitment staff and Head Coach \*\*COACH X\*\*/,

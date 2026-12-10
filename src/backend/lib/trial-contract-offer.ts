@@ -99,21 +99,6 @@ const DIRECT_PERFORMANCE_OPENINGS: Record<TrialSuccessResponse, [string, string]
   ],
 };
 
-const PREVIOUS_TIER_CONTEXT: Record<TrialSuccessResponse, [string, string]> = {
-  1: [
-    `We believe your experience in {tier} gives you a foundation we can build on.`,
-    `Your time competing in {tier} has given you useful experience for this opportunity.`,
-  ],
-  2: [
-    `What you showed while competing in {tier} suggests you are ready for this opportunity.`,
-    `Your performances at {tier} level convinced us that you can make an impact here.`,
-  ],
-  3: [
-    `Your performances in {tier} showed that your ability deserves recognition at this level.`,
-    `The standard you set while competing in {tier} made a compelling case for this move.`,
-  ],
-};
-
 export function getDirectContractOpening(params: {
   response: TrialSuccessResponse;
   source: DirectOfferSource;
@@ -121,7 +106,7 @@ export function getDirectContractOpening(params: {
   previousTierName?: string | null;
   variant?: number;
 }) {
-  const { response, source, teamName, previousTierName } = params;
+  const { response, source, teamName } = params;
   const variant = Math.abs(params.variant ?? 0) % 2;
   if (source === 'FACEIT') {
     const faceit =
@@ -143,10 +128,7 @@ export function getDirectContractOpening(params: {
   }
 
   const performance = DIRECT_PERFORMANCE_OPENINGS[response][variant].replace('{team}', teamName);
-  const tierContext = previousTierName
-    ? ` ${PREVIOUS_TIER_CONTEXT[response][variant].replace('{tier}', previousTierName)}`
-    : '';
-  return `${performance}${tierContext} The proposed contract and its full terms are outlined below.`;
+  return `${performance} The proposed contract and its full terms are outlined below.`;
 }
 
 export function getDirectContractChatMessage(

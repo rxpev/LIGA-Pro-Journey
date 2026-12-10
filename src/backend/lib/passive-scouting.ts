@@ -1,4 +1,5 @@
-import { TierSlug } from '@liga/shared';
+import { differenceInDays } from 'date-fns';
+import { Constants, TierSlug } from '@liga/shared';
 
 export type PassiveCareerLevel =
   | 'BEGINNER'
@@ -20,6 +21,107 @@ export type OfficialScoutingEvidence = {
   lanMapShare: number;
   eventPrestige: number;
 };
+
+export type OfficialScoutingMapEvidence = {
+  matchId: number;
+  date: Date | string;
+  rating: number;
+  tierPrestige: number;
+  competitionPrestige: number;
+  eventPrestige: number;
+  lan: boolean | number | null;
+};
+
+const OFFICIAL_SCOUTING_TIER_PRESTIGE = [0.65, 0.8, 1, 1.2, 1.4] as const;
+const OFFICIAL_SCOUTING_ELITE_EVENT_PRESTIGE = 1.3;
+
+export function getOfficialScoutingTierPrestige(tierIndex: number) {
+  return OFFICIAL_SCOUTING_TIER_PRESTIGE[tierIndex] ?? 1;
+}
+
+export function getOfficialScoutingTierMultiplier(tierSlug: string) {
+  // Playoff tiers inherit the strength of their regular-season division.
+  const baseTierSlug = tierSlug.replace(/:playoffs$/, '') as TierSlug;
+  const tierIndex = Constants.Prestige.indexOf(baseTierSlug);
+  if (tierSlug.includes('open-qualifier')) return 0.8;
+  if (tierSlug.includes(':rmr')) return 1.2;
+  return OFFICIAL_SCOUTING_TIER_PRESTIGE[tierIndex] ?? 1;
+}
+
+export function getOfficialScoutingCompetitionPrestige(tierSlug: string, competitionName: string) {
+  const label = `${tierSlug} ${competitionName}`.toLowerCase();
+  const isRmr = label.includes('rmr');
+  if (label.includes('major') && !label.includes('qualifier') && !isRmr) return 1.5;
+  if (isRmr && label.includes('qualifier')) return 0.9;
+  if (isRmr) return 1.2;
+  if (label.includes('qualifier')) return 0.9;
+  if (
+    label.includes('cologne') ||
+    label.includes('krakow') ||
+    label.includes('katowice') ||
+    label.includes('blast:final')
+  ) {
+    return 1.3;
+  }
+  if (label.includes('pro') || label.includes('premier')) return 1.15;
+  return 1;
+}
+
+export function filterOfficialScoutingMapsForTier<
+  T extends { tierPrestige: number; competitionPrestige: number },
+>(
+  rows: readonly T[],
+  targetTierIndex: number,
+) {
+  const minimumPrestige = getOfficialScoutingTierPrestige(targetTierIndex);
+  return rows.filter(
+    (row) =>
+      row.tierPrestige >= minimumPrestige ||
+      row.competitionPrestige >= OFFICIAL_SCOUTING_ELITE_EVENT_PRESTIGE,
+  );
+}
+
+export function summarizeOfficialScoutingMaps(
+  rows: readonly OfficialScoutingMapEvidence[],
+  now: Date,
+): OfficialScoutingEvidence {
+  if (!rows.length) {
+    return {
+      maps: 0,
+      matches: 0,
+      rating: null,
+      daysSinceLastMatch: null,
+      lanMapShare: 0,
+      eventPrestige: 0,
+    };
+  }
+
+  let weightedRating = 0;
+  let weightedPrestige = 0;
+  let totalWeight = 0;
+  let lanMaps = 0;
+  rows.forEach((row, index) => {
+    // Rows arrive newest first; newer maps receive up to twice the weight.
+    const weight = 2 - index / Math.max(1, rows.length - 1);
+    weightedRating += row.rating * weight;
+    weightedPrestige += row.eventPrestige * weight;
+    totalWeight += weight;
+    if (row.lan) lanMaps += 1;
+  });
+
+  return {
+    maps: rows.length,
+    matches: new Set(rows.map((row) => row.matchId)).size,
+    rating: weightedRating / totalWeight,
+    daysSinceLastMatch: Math.max(0, differenceInDays(now, new Date(rows[0].date))),
+    lanMapShare: lanMaps / rows.length,
+    eventPrestige: weightedPrestige / totalWeight,
+  };
+}
+
+export function hasMinimumOfficialScoutingEvidence(evidence: OfficialScoutingEvidence) {
+  return evidence.matches >= 2 && evidence.maps >= 5;
+}
 
 function getRecencyFactor(daysSinceLastMatch: number | null) {
   if (daysSinceLastMatch == null) return 0;
