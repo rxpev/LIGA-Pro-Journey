@@ -20,16 +20,15 @@ for (const outcome of [
 }
 
 assert.equal(
-  getEseaAsiaOpenRegularSeasonOutcome({ groupPosition: 3, overallPosition: 8 }),
+  getEseaAsiaOpenRegularSeasonOutcome({ groupPosition: 3, playoffQualified: true }),
   'playoff_qualified',
 );
 assert.equal(
-  getEseaAsiaOpenRegularSeasonOutcome({ groupPosition: 4, overallPosition: 11 }),
+  getEseaAsiaOpenRegularSeasonOutcome({ groupPosition: 4, playoffQualified: false }),
   'missed_playoffs_cct_qualified',
 );
 assert.equal(
-  getEseaAsiaOpenRegularSeasonOutcome({ groupPosition: 5, overallPosition: 9 }),
+  getEseaAsiaOpenRegularSeasonOutcome({ groupPosition: 5, playoffQualified: false }),
   'missed_playoffs_and_cct',
 );
 assert.equal(getEseaAsiaOpenCoachSubject(5), 'Asia ESEA Open — Season 5');
-

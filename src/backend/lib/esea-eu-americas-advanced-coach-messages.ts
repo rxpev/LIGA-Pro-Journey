@@ -71,12 +71,8 @@ export function getEseaEuAmericasAdvancedCoachMessage(params: {
     .join(params.city || 'the ESL Challenger host city');
 }
 
-export function getEseaEuAmericasAdvancedRegularSeasonOutcome(
-  groupPosition: number | null | undefined,
-) {
-  return groupPosition != null && groupPosition <= 8
-    ? ('playoff_qualified' as const)
-    : ('relegated' as const);
+export function getEseaEuAmericasAdvancedRegularSeasonOutcome(playoffQualified: boolean) {
+  return playoffQualified ? ('playoff_qualified' as const) : ('relegated' as const);
 }
 
 export function getEseaEuAmericasAdvancedCoachSubject(params: {
@@ -85,4 +81,3 @@ export function getEseaEuAmericasAdvancedCoachSubject(params: {
 }) {
   return `${params.region} ESEA Advanced — Season ${params.season}`;
 }
-

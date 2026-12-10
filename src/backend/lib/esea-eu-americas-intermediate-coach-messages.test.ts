@@ -24,19 +24,18 @@ for (const outcome of [
 assert.equal(getEseaEuAmericasIntermediateRegion(FederationSlug.ESPORTS_EUROPA), 'Europe');
 assert.equal(getEseaEuAmericasIntermediateRegion(FederationSlug.ESPORTS_AMERICAS), 'Americas');
 assert.equal(
-  getEseaEuAmericasIntermediateRegularSeasonOutcome({ groupPosition: 3, overallPosition: 8 }),
+  getEseaEuAmericasIntermediateRegularSeasonOutcome({ groupPosition: 3, playoffQualified: true }),
   'playoff_qualified',
 );
 assert.equal(
-  getEseaEuAmericasIntermediateRegularSeasonOutcome({ groupPosition: 9, overallPosition: 9 }),
+  getEseaEuAmericasIntermediateRegularSeasonOutcome({ groupPosition: 9, playoffQualified: false }),
   'missed_playoffs',
 );
 assert.equal(
-  getEseaEuAmericasIntermediateRegularSeasonOutcome({ groupPosition: 10, overallPosition: 30 }),
+  getEseaEuAmericasIntermediateRegularSeasonOutcome({ groupPosition: 10, playoffQualified: false }),
   'relegated',
 );
 assert.equal(
   getEseaEuAmericasIntermediateCoachSubject({ region: 'Americas', season: 3 }),
   'Americas ESEA Intermediate — Season 3',
 );
-

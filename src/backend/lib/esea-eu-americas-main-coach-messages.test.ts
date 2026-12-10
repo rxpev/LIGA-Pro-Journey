@@ -28,19 +28,19 @@ for (const region of ['Europe', 'Americas'] as const) {
 assert.equal(getEseaEuAmericasMainRegion(FederationSlug.ESPORTS_EUROPA), 'Europe');
 assert.equal(getEseaEuAmericasMainRegion(FederationSlug.ESPORTS_AMERICAS), 'Americas');
 assert.equal(
-  getEseaEuAmericasMainRegularSeasonOutcome({ groupPosition: 4, overallPosition: 8 }),
+  getEseaEuAmericasMainRegularSeasonOutcome({ groupPosition: 4, playoffQualified: true }),
   'playoff_qualified',
 );
 assert.equal(
-  getEseaEuAmericasMainRegularSeasonOutcome({ groupPosition: 8, overallPosition: 16 }),
+  getEseaEuAmericasMainRegularSeasonOutcome({ groupPosition: 8, playoffQualified: false }),
   'missed_playoffs',
 );
 assert.equal(
-  getEseaEuAmericasMainRegularSeasonOutcome({ groupPosition: 9, overallPosition: 17 }),
+  getEseaEuAmericasMainRegularSeasonOutcome({ groupPosition: 9, playoffQualified: false }),
   'relegated',
 );
 assert.equal(
-  getEseaEuAmericasMainRegularSeasonOutcome({ groupPosition: 10, overallPosition: 20 }),
+  getEseaEuAmericasMainRegularSeasonOutcome({ groupPosition: 10, playoffQualified: false }),
   'relegated',
 );
 assert.equal(

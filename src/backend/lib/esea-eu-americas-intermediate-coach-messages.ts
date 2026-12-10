@@ -46,9 +46,9 @@ export function getEseaEuAmericasIntermediateCoachMessage(
 
 export function getEseaEuAmericasIntermediateRegularSeasonOutcome(params: {
   groupPosition: number | null | undefined;
-  overallPosition: number | null | undefined;
+  playoffQualified: boolean;
 }) {
-  if (params.overallPosition != null && params.overallPosition <= 8) {
+  if (params.playoffQualified) {
     return 'playoff_qualified' as const;
   }
   if (params.groupPosition === 10) return 'relegated' as const;
@@ -61,4 +61,3 @@ export function getEseaEuAmericasIntermediateCoachSubject(params: {
 }) {
   return `${params.region} ESEA Intermediate — Season ${params.season}`;
 }
-

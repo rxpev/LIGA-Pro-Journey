@@ -53,6 +53,7 @@ interface Props {
   showRoundDifference?: boolean;
   sortByWorldRanking?: boolean;
   zoneColors?: string[];
+  teamRowColors?: Map<number, string>;
 }
 
 type Match = NonNullable<Props['matches']>[number];
@@ -452,6 +453,7 @@ export default function (props: Props) {
             );
           const isExpanded = expandedTeamId === competitor.team.id;
           const roundDifference = getRoundDifference(competitor, props.matches);
+          const teamRowColor = props.teamRowColors?.get(competitor.team.id);
 
           return (
             <React.Fragment key={competitor.team.id}>
@@ -459,7 +461,7 @@ export default function (props: Props) {
                 data-interaction-hover-sound="none"
                 className={cx(
                   'group',
-                  getZoneColorValue(standingPosition, props.zones, props.zoneColors),
+                  teamRowColor || getZoneColorValue(standingPosition, props.zones, props.zoneColors),
                   showZoneDivider && '[&>td]:shadow-[inset_0_-1px_0_rgba(148,163,184,0.28)]',
                   props.onClick ? 'cursor-pointer' : 'cursor-default',
                   competitor.team.id === props.highlight && 'bg-base-content/10',

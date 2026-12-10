@@ -33,9 +33,9 @@ export function getEseaAsiaOpenCoachMessage(outcome: EseaAsiaOpenCoachOutcome) {
 
 export function getEseaAsiaOpenRegularSeasonOutcome(params: {
   groupPosition: number | null | undefined;
-  overallPosition: number | null | undefined;
+  playoffQualified: boolean;
 }) {
-  if (params.overallPosition != null && params.overallPosition <= 8) {
+  if (params.playoffQualified) {
     return 'playoff_qualified' as const;
   }
   if (params.groupPosition != null && params.groupPosition <= 4) {
@@ -47,4 +47,3 @@ export function getEseaAsiaOpenRegularSeasonOutcome(params: {
 export function getEseaAsiaOpenCoachSubject(season: number) {
   return `Asia ESEA Open — Season ${season}`;
 }
-

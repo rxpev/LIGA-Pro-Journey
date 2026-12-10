@@ -37,20 +37,18 @@ export function getEseaAsiaAdvancedCoachMessage(params: {
   outcome: EseaAsiaAdvancedCoachOutcome;
   city?: string | null;
 }) {
-  return MESSAGES[params.outcome]
-    .split('CITY')
-    .join(params.city || 'the ESL Challenger host city');
+  return MESSAGES[params.outcome].split('CITY').join(params.city || 'the ESL Challenger host city');
 }
 
-export function getEseaAsiaAdvancedRegularSeasonOutcome(
-  groupPosition: number | null | undefined,
-) {
-  if (groupPosition != null && groupPosition <= 4) return 'playoff_qualified' as const;
-  if (groupPosition === 10) return 'relegated' as const;
+export function getEseaAsiaAdvancedRegularSeasonOutcome(params: {
+  groupPosition: number | null | undefined;
+  playoffQualified: boolean;
+}) {
+  if (params.playoffQualified) return 'playoff_qualified' as const;
+  if (params.groupPosition === 10) return 'relegated' as const;
   return 'missed_playoffs' as const;
 }
 
 export function getEseaAsiaAdvancedCoachSubject(season: number) {
   return `Asia ESEA Advanced — Season ${season}`;
 }
-

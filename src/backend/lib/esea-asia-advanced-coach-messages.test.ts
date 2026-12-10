@@ -25,8 +25,16 @@ assert.match(
   getEseaAsiaAdvancedCoachMessage({ outcome: 'champion', city: 'Test City' }),
   /Test City/,
 );
-assert.equal(getEseaAsiaAdvancedRegularSeasonOutcome(4), 'playoff_qualified');
-assert.equal(getEseaAsiaAdvancedRegularSeasonOutcome(5), 'missed_playoffs');
-assert.equal(getEseaAsiaAdvancedRegularSeasonOutcome(10), 'relegated');
+assert.equal(
+  getEseaAsiaAdvancedRegularSeasonOutcome({ groupPosition: 4, playoffQualified: true }),
+  'playoff_qualified',
+);
+assert.equal(
+  getEseaAsiaAdvancedRegularSeasonOutcome({ groupPosition: 5, playoffQualified: false }),
+  'missed_playoffs',
+);
+assert.equal(
+  getEseaAsiaAdvancedRegularSeasonOutcome({ groupPosition: 10, playoffQualified: false }),
+  'relegated',
+);
 assert.equal(getEseaAsiaAdvancedCoachSubject(2), 'Asia ESEA Advanced — Season 2');
-

@@ -10,6 +10,11 @@ import DatabaseClient from './database-client';
 import { differenceBy, flatten } from 'lodash';
 import { Prisma, Team } from '@prisma/client';
 import { Constants, Eagers, Util } from '@liga/shared';
+import Tournament from '@liga/shared/tournament';
+import {
+  ESEA_PLAYOFF_TIER_TO_REGULAR_TIER,
+  selectEseaPlayoffQualifiers,
+} from './esea-playoff-qualification';
 import {
   getAcademyIntegrityFieldSize,
   getLeagueTierOrder,
@@ -2420,6 +2425,7 @@ async function getRegionalLeaguePlacements(
 async function getTeamsFromCompetitionEntry(
   entry: Entry,
   federation: Prisma.FederationGetPayload<unknown>,
+  playoffFieldSize?: number,
 ): Promise<Array<Team>> {
   const excludeCountryCodes = entry.excludeCountryCodes?.length
     ? new Set(entry.excludeCountryCodes)
@@ -2480,6 +2486,47 @@ async function getTeamsFromCompetitionEntry(
 
   if (!competition) {
     return Promise.resolve([]);
+  }
+
+  if (
+    playoffFieldSize != null &&
+    competition.tournament &&
+    entry.from === Constants.LeagueSlug.ESPORTS_LEAGUE &&
+    entry.season === 0
+  ) {
+    try {
+      const tournament = Tournament.restore(JSON.parse(competition.tournament));
+      const teamBySeed = new Map<number, Team>();
+      const groupBySeed = new Map<number, number>();
+      for (const competitor of competition.competitors) {
+        const seed = tournament.getSeedByCompetitorId(competitor.id);
+        const group = tournament.getGroupByCompetitorId(competitor.id);
+        if (seed != null && competitor.team) teamBySeed.set(seed, competitor.team);
+        if (seed != null && typeof group === 'number') groupBySeed.set(seed, group);
+      }
+
+      const standings = tournament.$base.results().flatMap((standing) => {
+        const team = teamBySeed.get(standing.seed);
+        const group = groupBySeed.get(standing.seed);
+        return team && group != null && typeof standing.gpos === 'number'
+          ? [{ team, teamId: team.id, group, groupPosition: standing.gpos }]
+          : [];
+      });
+      const expectedStandings = competition.competitors.filter((competitor) => competitor.team).length;
+
+      if (tournament.groups && standings.length === expectedStandings) {
+        return selectEseaPlayoffQualifiers(standings, playoffFieldSize).map(
+          (standing) => standing.team,
+        );
+      }
+    } catch (error) {
+      log.warn('Could not restore ESEA group standings for %s: %s', entry.target, error);
+    }
+
+    log.warn(
+      'Could not restore complete ESEA group standings for %s; falling back to saved positions.',
+      entry.target,
+    );
   }
 
   if (isWorldLeagueEntry && entry.federationSlug) {
@@ -2545,8 +2592,9 @@ async function getTeamsFromCompetitionEntry(
 async function handleIncludeAction(
   entry: Entry,
   federation: Prisma.FederationGetPayload<unknown>,
+  playoffFieldSize?: number,
 ): Promise<Array<Team>> {
-  return getTeamsFromCompetitionEntry(entry, federation);
+  return getTeamsFromCompetitionEntry(entry, federation, playoffFieldSize);
 }
 
 /**
@@ -2857,12 +2905,26 @@ export async function parse(
 
   // collect competitors
   const includeEntries = eligibleEntries.filter((entry) => entry.action === Action.INCLUDE);
+  const playoffSourceTier = ESEA_PLAYOFF_TIER_TO_REGULAR_TIER[item.tierSlug];
+  const isEseaPlayoffStart =
+    item.on === Constants.CalendarEntry.COMPETITION_START &&
+    tier.league.slug === Constants.LeagueSlug.ESPORTS_LEAGUE &&
+    playoffSourceTier != null;
   const includeList =
     item.tierSlug === Constants.TierSlug.MAJOR_ASIA_RMR &&
     item.on === Constants.CalendarEntry.COMPETITION_START
       ? [await collectUniqueIncludeTeams(includeEntries, federation)]
       : await Promise.all(
-          flatten(includeEntries.map((entry) => handleIncludeAction(entry, federation))),
+          flatten(
+            includeEntries.map((entry) =>
+              isEseaPlayoffStart &&
+              entry.from === Constants.LeagueSlug.ESPORTS_LEAGUE &&
+              entry.target === playoffSourceTier &&
+              entry.season === 0
+                ? handleIncludeAction(entry, federation, tierSize)
+                : handleIncludeAction(entry, federation),
+            ),
+          ),
         );
 
   // exclude undesirables

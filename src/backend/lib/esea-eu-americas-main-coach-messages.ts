@@ -78,9 +78,9 @@ export function getEseaEuAmericasMainCoachMessage(params: {
 
 export function getEseaEuAmericasMainRegularSeasonOutcome(params: {
   groupPosition: number | null | undefined;
-  overallPosition: number | null | undefined;
+  playoffQualified: boolean;
 }) {
-  if (params.overallPosition != null && params.overallPosition <= 8) {
+  if (params.playoffQualified) {
     return 'playoff_qualified' as const;
   }
   if (params.groupPosition != null && params.groupPosition >= 9) return 'relegated' as const;

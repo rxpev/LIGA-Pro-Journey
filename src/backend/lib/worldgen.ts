@@ -149,6 +149,11 @@ import {
   getEseaCashCupCoachSubject,
 } from './esea-cash-cup-coach-messages';
 import {
+  ESEA_PLAYOFF_TIER_TO_REGULAR_TIER,
+  ESEA_REGULAR_TIER_TO_PLAYOFF_TIER,
+  selectEseaPlayoffQualifiers,
+} from './esea-playoff-qualification';
+import {
   EseaOceaniaCoachOutcome,
   getEseaOceaniaCoachMessage,
   getEseaOceaniaCoachSubject,
@@ -2317,12 +2322,50 @@ function isEseaOceaniaRelegationPayload(payload?: string | null) {
 }
 
 const LEAGUE_PLAYOFF_TIER_TO_DIVISION: Partial<Record<Constants.TierSlug, Constants.TierSlug>> = {
-  [Constants.TierSlug.LEAGUE_OPEN_PLAYOFFS]: Constants.TierSlug.LEAGUE_OPEN,
-  [Constants.TierSlug.LEAGUE_INTERMEDIATE_PLAYOFFS]: Constants.TierSlug.LEAGUE_INTERMEDIATE,
-  [Constants.TierSlug.LEAGUE_MAIN_PLAYOFFS]: Constants.TierSlug.LEAGUE_MAIN,
-  [Constants.TierSlug.LEAGUE_ADVANCED_PLAYOFFS]: Constants.TierSlug.LEAGUE_ADVANCED,
+  ...ESEA_PLAYOFF_TIER_TO_REGULAR_TIER,
   [Constants.TierSlug.LEAGUE_PRO_PLAYOFFS]: Constants.TierSlug.LEAGUE_PRO,
 };
+
+function getEseaPlayoffQualifierTeamIds(
+  competition: {
+    competitors: Array<{ id: number; teamId: number | null }>;
+    federation: { slug: string };
+    tier: { slug: string };
+  },
+  tournament: Tournament,
+) {
+  const playoffTierSlug =
+    ESEA_REGULAR_TIER_TO_PLAYOFF_TIER[competition.tier.slug as Constants.TierSlug];
+  if (!playoffTierSlug) return new Set<number>();
+
+  const playoffSize = Util.getLeagueTierSize(
+    playoffTierSlug,
+    competition.federation.slug as Constants.FederationSlug,
+    0,
+  );
+  if (!playoffSize) return new Set<number>();
+
+  const teamBySeed = new Map<number, number>();
+  const groupBySeed = new Map<number, number>();
+  for (const competitor of competition.competitors) {
+    const seed = tournament.getSeedByCompetitorId(competitor.id);
+    const group = tournament.getGroupByCompetitorId(competitor.id);
+    if (seed != null && competitor.teamId != null) teamBySeed.set(seed, competitor.teamId);
+    if (seed != null && typeof group === 'number') groupBySeed.set(seed, group);
+  }
+
+  const standings = tournament.$base.results().flatMap((standing) => {
+    const teamId = teamBySeed.get(standing.seed);
+    const group = groupBySeed.get(standing.seed);
+    return teamId != null && group != null && typeof standing.gpos === 'number'
+      ? [{ teamId, group, groupPosition: standing.gpos }]
+      : [];
+  });
+
+  return new Set(
+    selectEseaPlayoffQualifiers(standings, playoffSize).map((standing) => standing.teamId),
+  );
+}
 
 type TournamentCompetitor = Prisma.CompetitionToTeamGetPayload<{
   include: {
@@ -9395,10 +9438,10 @@ async function sendEseaOceaniaCoachOutcome(
   let outcome: EseaOceaniaCoachOutcome | null = null;
   if (regularOpen || regularAdvanced) {
     if (!tournament.$base.isDone()) return null;
-    const userSeed = tournament.getSeedByCompetitorId(userCompetitor.id);
-    const standing = tournament.$base.results().find((entry) => entry.seed === userSeed);
-    const position = standing?.gpos || standing?.pos || Number.MAX_SAFE_INTEGER;
-    if (position <= 8) {
+    const playoffQualified = getEseaPlayoffQualifierTeamIds(competition, tournament).has(
+      profile.teamId,
+    );
+    if (playoffQualified) {
       outcome = 'playoff_qualified';
     } else if (regularOpen) {
       outcome = 'regular_eliminated';
@@ -9536,6 +9579,9 @@ async function sendEseaAsiaOpenCoachOutcome(
   const standing = tournament.$base.results().find((entry) => entry.seed === userSeed);
   if (regularSeason) {
     if (!tournament.$base.isDone()) return null;
+    const playoffQualified = getEseaPlayoffQualifierTeamIds(competition, tournament).has(
+      profile.teamId,
+    );
     return sendEseaAsiaOpenCoachMessageEvent({
       competitionId: competition.id,
       tierSlug: competition.tier.slug,
@@ -9543,7 +9589,7 @@ async function sendEseaAsiaOpenCoachOutcome(
       season: competition.season ?? 0,
       outcome: getEseaAsiaOpenRegularSeasonOutcome({
         groupPosition: standing?.gpos,
-        overallPosition: standing?.pos,
+        playoffQualified,
       }),
     });
   }
@@ -9669,7 +9715,12 @@ async function sendEseaAsiaAdvancedCoachOutcome(
       tierSlug: competition.tier.slug,
       federationSlug: competition.federation.slug,
       season: competition.season ?? 0,
-      outcome: getEseaAsiaAdvancedRegularSeasonOutcome(standing?.gpos),
+      outcome: getEseaAsiaAdvancedRegularSeasonOutcome({
+        groupPosition: standing?.gpos,
+        playoffQualified: getEseaPlayoffQualifierTeamIds(competition, tournament).has(
+          profile.teamId,
+        ),
+      }),
     });
   }
 
@@ -9779,15 +9830,15 @@ async function sendEseaEuAmericasOpenCoachOutcome(
     if (!tournament.$base.isDone()) return null;
     const userSeed = tournament.getSeedByCompetitorId(userCompetitor.id);
     const standing = tournament.$base.results().find((entry) => entry.seed === userSeed);
+    const playoffQualified = getEseaPlayoffQualifierTeamIds(competition, tournament).has(
+      profile.teamId,
+    );
     return sendEseaEuAmericasOpenCoachMessageEvent({
       competitionId: competition.id,
       tierSlug: competition.tier.slug,
       federationSlug: competition.federation.slug,
       season: competition.season ?? 0,
-      outcome:
-        (standing?.gpos ?? Number.MAX_SAFE_INTEGER) <= 4
-          ? 'playoff_qualified'
-          : 'missed_playoffs',
+      outcome: playoffQualified ? 'playoff_qualified' : 'missed_playoffs',
     });
   }
 
@@ -9894,6 +9945,9 @@ async function sendEseaEuAmericasIntermediateCoachOutcome(
     if (!tournament.$base.isDone()) return null;
     const userSeed = tournament.getSeedByCompetitorId(userCompetitor.id);
     const standing = tournament.$base.results().find((entry) => entry.seed === userSeed);
+    const playoffQualified = getEseaPlayoffQualifierTeamIds(competition, tournament).has(
+      profile.teamId,
+    );
     return sendEseaEuAmericasIntermediateCoachMessageEvent({
       competitionId: competition.id,
       tierSlug: competition.tier.slug,
@@ -9901,7 +9955,7 @@ async function sendEseaEuAmericasIntermediateCoachOutcome(
       season: competition.season ?? 0,
       outcome: getEseaEuAmericasIntermediateRegularSeasonOutcome({
         groupPosition: standing?.gpos,
-        overallPosition: standing?.pos,
+        playoffQualified,
       }),
     });
   }
@@ -10030,7 +10084,9 @@ async function sendEseaEuAmericasAdvancedCoachOutcome(
       tierSlug: competition.tier.slug,
       federationSlug: competition.federation.slug,
       season: competition.season ?? 0,
-      outcome: getEseaEuAmericasAdvancedRegularSeasonOutcome(standing?.gpos),
+      outcome: getEseaEuAmericasAdvancedRegularSeasonOutcome(
+        getEseaPlayoffQualifierTeamIds(competition, tournament).has(profile.teamId),
+      ),
     });
   }
 
@@ -10160,7 +10216,9 @@ async function sendEseaEuAmericasMainCoachOutcome(
       season: competition.season ?? 0,
       outcome: getEseaEuAmericasMainRegularSeasonOutcome({
         groupPosition: standing?.gpos,
-        overallPosition: standing?.pos,
+        playoffQualified: getEseaPlayoffQualifierTeamIds(competition, tournament).has(
+          profile.teamId,
+        ),
       }),
     });
   }

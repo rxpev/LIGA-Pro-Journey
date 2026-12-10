@@ -9,6 +9,10 @@ import { format } from 'date-fns';
 import { groupBy } from 'lodash';
 import { Link, useLocation, useNavigate, useOutletContext } from 'react-router-dom';
 import { Constants, Eagers, Util } from '@liga/shared';
+import {
+  EseaPlayoffStanding,
+  selectEseaPlayoffQualifiers,
+} from '@liga/shared/esea-playoff-qualification';
 import Tournament from '@liga/shared/tournament';
 import { cx } from '@liga/frontend/lib';
 import { AppStateContext } from '@liga/frontend/redux';
@@ -630,15 +634,13 @@ export default function () {
       ? 'Double elimination'
       : 'Single elimination';
   const isDoubleEseaPlayoffs = eseaPlayoffFormat === 'Double elimination';
-  const eseaPlayoffSize =
-    eseaPlayoffCompetition?.tier.size ||
-    (eseaFormat
-      ? Util.getLeagueTierSize(
-          eseaFormat.playoffTier,
-          competition.federation.slug as Constants.FederationSlug,
-          4,
-        )
-      : 4);
+  const eseaPlayoffSize = eseaFormat
+    ? Util.getLeagueTierSize(
+        eseaFormat.playoffTier,
+        competition.federation.slug as Constants.FederationSlug,
+        eseaPlayoffCompetition?.tier.size || 4,
+      )
+    : eseaPlayoffCompetition?.tier.size || 4;
   const eseaPlayoffEntrants = React.useMemo(() => {
     const [, playoffZone] = Util.getTierZones(
       tierSlug,
@@ -1329,6 +1331,148 @@ export default function () {
     isLeagueStandings,
     tierSlug,
   ]);
+
+  const eseaWildcardQualification = React.useMemo(() => {
+    const empty = { directTeamIds: new Set<number>(), wildcardTeamIds: new Set<number>() };
+    const groupCount = groupKeys.length;
+    if (
+      !isLeagueStandings ||
+      !eseaFormat ||
+      groupCount < 2 ||
+      eseaPlayoffSize % groupCount === 0
+    ) {
+      return empty;
+    }
+
+    const teamCompetitors = competition.competitors.filter(
+      (competitor) => competitor.team && competitor.teamId != null,
+    );
+    if (!teamCompetitors.length) return empty;
+
+    const roundDifferenceByTeamId = new Map<number, number>();
+    for (const match of roundRobinStandingMatches) {
+      if (match.status !== Constants.MatchStatus.COMPLETED) continue;
+      const [home, away] = match.competitors.filter((competitor) => competitor.teamId != null);
+      if (!home || !away || home.teamId == null || away.teamId == null) continue;
+      const difference = (home.score || 0) - (away.score || 0);
+      roundDifferenceByTeamId.set(
+        home.teamId,
+        (roundDifferenceByTeamId.get(home.teamId) || 0) + difference,
+      );
+      roundDifferenceByTeamId.set(
+        away.teamId,
+        (roundDifferenceByTeamId.get(away.teamId) || 0) - difference,
+      );
+    }
+
+    type RankedStanding = EseaPlayoffStanding & {
+      points: number;
+      roundDifference: number;
+      seed: number;
+    };
+    let standings: RankedStanding[] = [];
+    try {
+      if (competition.tournament) {
+        const tournament = Tournament.restore(JSON.parse(competition.tournament));
+        const teamBySeed = new Map<number, number>();
+        const groupBySeed = new Map<number, number>();
+        for (const competitor of teamCompetitors) {
+          const seed = tournament.getSeedByCompetitorId(competitor.id);
+          const group = tournament.getGroupByCompetitorId(competitor.id);
+          if (seed != null && competitor.teamId != null) teamBySeed.set(seed, competitor.teamId);
+          if (seed != null && typeof group === 'number') groupBySeed.set(seed, group);
+        }
+
+        standings = tournament.$base.results().flatMap((standing) => {
+          const teamId = teamBySeed.get(standing.seed);
+          const group = groupBySeed.get(standing.seed);
+          return teamId != null && group != null && typeof standing.gpos === 'number'
+            ? [
+                {
+                  teamId,
+                  group,
+                  groupPosition: standing.gpos,
+                  points: standing.pts,
+                  roundDifference: roundDifferenceByTeamId.get(teamId) || 0,
+                  seed: standing.seed,
+                },
+              ]
+            : [];
+        });
+      }
+    } catch {
+      standings = [];
+    }
+
+    if (standings.length !== teamCompetitors.length) {
+      standings = groupKeys
+        .flatMap((groupKey, index) =>
+          (groups[groupKey] || [])
+            .filter((competitor) => competitor.team && competitor.teamId != null)
+            .map((competitor) => ({
+              teamId: competitor.teamId,
+              group: index + 1,
+              groupPosition: competitor.position,
+              points: competitor.win * 3 + competitor.draw,
+              roundDifference: roundDifferenceByTeamId.get(competitor.teamId) || 0,
+              seed: competitor.seed,
+            })),
+        );
+    }
+
+    if (standings.length !== teamCompetitors.length) return empty;
+    standings.sort(
+      (a, b) =>
+        a.groupPosition - b.groupPosition ||
+        b.points - a.points ||
+        b.roundDifference - a.roundDifference ||
+        a.seed - b.seed,
+    );
+
+    const directFieldSize = Math.floor(eseaPlayoffSize / groupCount) * groupCount;
+    const directTeamIds = new Set(
+      selectEseaPlayoffQualifiers(standings, directFieldSize).map((standing) => standing.teamId),
+    );
+    const estimatedPlayoffTeamIds = new Set(
+      selectEseaPlayoffQualifiers(standings, eseaPlayoffSize).map((standing) => standing.teamId),
+    );
+    const actualPlayoffTeamIds = new Set(
+      (eseaPlayoffCompetition?.competitors || [])
+        .map((competitor) => competitor.teamId)
+        .filter((teamId): teamId is number => teamId != null),
+    );
+    const selectedTeamIds =
+      actualPlayoffTeamIds.size === eseaPlayoffSize
+        ? actualPlayoffTeamIds
+        : estimatedPlayoffTeamIds;
+
+    return {
+      directTeamIds,
+      wildcardTeamIds: new Set(
+        [...selectedTeamIds].filter((teamId) => !directTeamIds.has(teamId)),
+      ),
+    };
+  }, [
+    competition.competitors,
+    competition.tournament,
+    eseaFormat,
+    eseaPlayoffCompetition?.competitors,
+    eseaPlayoffSize,
+    groupKeys,
+    groups,
+    isLeagueStandings,
+    roundRobinStandingMatches,
+  ]);
+  const eseaQualifierRowColors = React.useMemo(() => {
+    const rowColors = new Map<number, string>();
+    eseaWildcardQualification.directTeamIds.forEach((teamId) =>
+      rowColors.set(teamId, 'border-l-4 border-l-green-500'),
+    );
+    eseaWildcardQualification.wildcardTeamIds.forEach((teamId) =>
+      rowColors.set(teamId, 'border-l-4 border-l-orange-500'),
+    );
+    return rowColors;
+  }, [eseaWildcardQualification]);
 
   // filler for previous matches
   const previousFiller = React.useMemo(
@@ -3592,7 +3736,14 @@ export default function () {
           !!effectiveGroupSize &&
           visibleStandingGroupKeys.map((groupKey) => {
             const competitors = groups[groupKey] || [];
-            const zones = isEseaOceaniaAdvanced
+            const hasWildcardSlots = eseaWildcardQualification.wildcardTeamIds.size > 0;
+            const zones = hasWildcardSlots
+              ? [
+                  groupZones?.[0] || [0, 0],
+                  [0, 0],
+                  groupZones?.[2] || [0, 0],
+                ]
+              : isEseaOceaniaAdvanced
               ? [
                   groupZones?.[0] || [0, 0],
                   groupZones?.[1] || [1, 4],
@@ -3621,6 +3772,7 @@ export default function () {
                     : `${t('shared.group')} ${Util.toAlpha(groupKey)}`
                 }
                 zones={zones}
+                teamRowColors={hasWildcardSlots ? eseaQualifierRowColors : undefined}
                 separateZones={isLeagueStandings}
                 showRoundDifference={Boolean(state.profile?.simulateNpcMatchStats)}
                 sortByWorldRanking={isLeagueStandings}
@@ -3817,6 +3969,12 @@ export default function () {
                 groupZones[1][1] >= groupZones[1][0] && (
                   <span className="inline-flex items-center gap-2">
                     <span className="h-4 w-1 rounded bg-green-500" />
+                    {eseaWildcardQualification.wildcardTeamIds.size > 0 && (
+                      <span
+                        className="h-4 w-1 rounded bg-orange-500"
+                        title="Wildcard qualifiers"
+                      />
+                    )}
                     Qualified to Playoffs
                   </span>
                 )}

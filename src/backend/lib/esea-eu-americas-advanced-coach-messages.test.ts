@@ -25,8 +25,8 @@ for (const region of ['Europe', 'Americas'] as const) {
 
 assert.equal(getEseaEuAmericasAdvancedRegion(FederationSlug.ESPORTS_EUROPA), 'Europe');
 assert.equal(getEseaEuAmericasAdvancedRegion(FederationSlug.ESPORTS_AMERICAS), 'Americas');
-assert.equal(getEseaEuAmericasAdvancedRegularSeasonOutcome(8), 'playoff_qualified');
-assert.equal(getEseaEuAmericasAdvancedRegularSeasonOutcome(9), 'relegated');
+assert.equal(getEseaEuAmericasAdvancedRegularSeasonOutcome(true), 'playoff_qualified');
+assert.equal(getEseaEuAmericasAdvancedRegularSeasonOutcome(false), 'relegated');
 assert.match(
   getEseaEuAmericasAdvancedCoachMessage({
     region: 'Americas',
@@ -39,4 +39,3 @@ assert.equal(
   getEseaEuAmericasAdvancedCoachSubject({ region: 'Europe', season: 2 }),
   'Europe ESEA Advanced — Season 2',
 );
-
