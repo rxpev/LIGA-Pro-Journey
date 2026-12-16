@@ -12,6 +12,7 @@ import { cx } from '@liga/frontend/lib';
 import { AppStateContext } from '@liga/frontend/redux';
 import { useTranslation } from '@liga/frontend/hooks';
 import CompetitionLocationTag from './competition-location-tag';
+import { usePushView, useViewState } from '@liga/frontend/hooks/view-history';
 
 /** @enum */
 enum TabIdentifier {
@@ -552,22 +553,46 @@ export default function () {
   );
   const [competitionEndDates, setCompetitionEndDates] = React.useState<Record<number, number>>({});
 
-  const [selectedFederationId, setSelectedFederationId] = React.useState<number>(-1);
-  const [selectedSeasonId, setSelectedSeasonId] = React.useState<number>(-1);
-  const [selectedTierId, setSelectedTierId] = React.useState<number>(-1);
-  const [regionTournament, setRegionTournament] = React.useState<{
+  const [selectedFederationId, setSelectedFederationId] = useViewState<number>(
+    'competitions.selectedFederationId',
+    -1,
+  );
+  const [selectedSeasonId, setSelectedSeasonId] = useViewState<number>(
+    'competitions.selectedSeasonId',
+    -1,
+  );
+  const [selectedTierId, setSelectedTierId] = useViewState<number>(
+    'competitions.selectedTierId',
+    -1,
+  );
+  const [regionTournament, setRegionTournament] = useViewState<{
     federationId: number;
     key: string;
     slug: string;
-  } | null>(null);
-  const [selectedFamily, setSelectedFamily] = React.useState<TournamentFamily>('all');
-  const [preserveTournamentOnSeasonChange, setPreserveTournamentOnSeasonChange] =
-    React.useState(false);
+  } | null>('competitions.regionTournament', null);
+  const [selectedFamily, setSelectedFamily] = useViewState<TournamentFamily>(
+    'competitions.selectedFamily',
+    'all',
+  );
+  const [preserveTournamentOnSeasonChange, setPreserveTournamentOnSeasonChange] = useViewState(
+    'competitions.preserveTournamentOnSeasonChange',
+    false,
+  );
 
-  const [initializedFromQuery, setInitializedFromQuery] = React.useState(false);
+  const [initializedFromQuery, setInitializedFromQuery] = useViewState(
+    'competitions.initializedFromQuery',
+    false,
+  );
   // Used to ensure we only auto-initialize filters once from the profile.
-  const [initializedFromProfile, setInitializedFromProfile] = React.useState(false);
-  const [initializedQueryCompetition, setInitializedQueryCompetition] = React.useState(false);
+  const [initializedFromProfile, setInitializedFromProfile] = useViewState(
+    'competitions.initializedFromProfile',
+    false,
+  );
+  const [initializedQueryCompetition, setInitializedQueryCompetition] = useViewState(
+    'competitions.initializedQueryCompetition',
+    false,
+  );
+  const pushView = usePushView();
   const canViewStatistics = Boolean(state.profile?.simulateNpcMatchStats);
   const hasCompetitionStarted = Boolean(
     competition &&
@@ -1458,6 +1483,16 @@ export default function () {
 
   const loadTier = React.useCallback(
     async (tierId: number) => {
+      // Picking another tournament is a step the back button can undo. The effect
+      // below loads it once the new history entry applies the selection.
+      if (tierId !== selectedTierId) {
+        pushView({
+          'competitions.selectedTierId': tierId,
+          'competitions.preserveTournamentOnSeasonChange': false,
+        });
+        return;
+      }
+
       setPreserveTournamentOnSeasonChange(false);
       setSelectedTierId(tierId);
 
@@ -1468,7 +1503,7 @@ export default function () {
       const nextCompetition = await loadCompetition(selectedFederationId, selectedSeasonId, tierId);
       setCompetition(nextCompetition);
     },
-    [loadCompetition, selectedFederationId, selectedSeasonId],
+    [loadCompetition, pushView, selectedFederationId, selectedSeasonId, selectedTierId],
   );
   React.useEffect(() => {
     if (selectedFederationId <= 0 || selectedSeasonId <= 0 || selectedTierId <= 0) {
@@ -1633,15 +1668,16 @@ export default function () {
       !canViewStatistics &&
       [TabIdentifier.STATISTICS, TabIdentifier.NEWS].includes(location.pathname as TabIdentifier)
     ) {
-      navigate({ pathname: TabIdentifier.RESULTS, search: location.search });
+      navigate({ pathname: TabIdentifier.RESULTS, search: location.search }, { replace: true });
     }
   }, [canViewStatistics, location.pathname, location.search, navigate]);
 
   React.useEffect(() => {
-    if (!hasCompetitionStarted && location.pathname === TabIdentifier.PARTICIPANTS) {
-      navigate({ pathname: TabIdentifier.OVERVIEW, search: location.search });
+    // `competition` is still empty right after Back/Forward remounts the page
+    if (competition && !hasCompetitionStarted && location.pathname === TabIdentifier.PARTICIPANTS) {
+      navigate({ pathname: TabIdentifier.OVERVIEW, search: location.search }, { replace: true });
     }
-  }, [hasCompetitionStarted, location.pathname, location.search, navigate]);
+  }, [competition, hasCompetitionStarted, location.pathname, location.search, navigate]);
 
   const navigateTab = React.useCallback(
     (pathname: TabIdentifier) => navigate({ pathname, search: location.search }),

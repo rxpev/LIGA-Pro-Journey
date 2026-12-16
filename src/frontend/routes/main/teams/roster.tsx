@@ -21,6 +21,7 @@ import {
   startOfMonth,
   startOfYear,
 } from 'date-fns';
+import { useViewState } from '@liga/frontend/hooks/view-history';
 
 export type RosterPlayer = Awaited<
   ReturnType<
@@ -855,8 +856,8 @@ export default function () {
   const { state } = React.useContext(AppStateContext);
   const { team } = useOutletContext<RouteContextTeams>();
   const [settings, setSettings] = React.useState(Constants.Settings);
-  const [timelineMode, setTimelineMode] = React.useState<TimelineMode>('year');
-  const [transferMode, setTransferMode] = React.useState<TimelineMode>('year');
+  const [timelineMode, setTimelineMode] = useViewState<TimelineMode>('teamRoster.timelineMode', 'year');
+  const [transferMode, setTransferMode] = useViewState<TimelineMode>('teamRoster.transferMode', 'year');
   const [players, setPlayers] = React.useState<RosterPlayer[]>([]);
   const [timelinePlayers, setTimelinePlayers] = React.useState<RosterPlayer[]>([]);
   const [ratingGamesByPlayer, setRatingGamesByPlayer] = React.useState<RatingGamesByPlayer>({});

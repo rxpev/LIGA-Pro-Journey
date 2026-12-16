@@ -14,6 +14,12 @@ import { Pagination } from '@liga/frontend/components';
 import { getTop20Year, Top20Medal } from '@liga/frontend/components/top20-medal';
 import { FaBolt, FaClock, FaNewspaper, FaStar } from 'react-icons/fa';
 import Postgame from '../modal/postgame';
+import {
+  useChangeEffect,
+  useIsRestoredView,
+  usePushView,
+  useViewState,
+} from '@liga/frontend/hooks/view-history';
 
 type NewsItem = Awaited<ReturnType<typeof api.news.all>>[number];
 type NewsTopic = NewsItem['topic'] | 'ALL' | 'SHORTS';
@@ -1822,23 +1828,26 @@ export default function () {
     typeof routeState.relatedPlayerId === 'number' ? routeState.relatedPlayerId : null;
   const routeRelatedPlayerName =
     typeof routeState.relatedPlayerName === 'string' ? routeState.relatedPlayerName : null;
-  const [requestedArticleId, setRequestedArticleId] = React.useState<number | null>(routeArticleId);
-  const [relatedPlayer, setRelatedPlayer] = React.useState<{
+  const [requestedArticleId, setRequestedArticleId] = useViewState<number | null>(
+    'news.requestedArticleId',
+    null,
+  );
+  // the history entry whose navigation request has already been applied
+  const [handledKey, setHandledKey] = useViewState('news.handledKey', '');
+  const isRestored = useIsRestoredView();
+  const pushView = usePushView();
+  const [relatedPlayer, setRelatedPlayer] = useViewState<{
     id: number;
     name: string | null;
-  } | null>(
-    routeRelatedPlayerId === null
-      ? null
-      : { id: routeRelatedPlayerId, name: routeRelatedPlayerName },
-  );
+  } | null>('news.relatedPlayer', null);
   const [items, setItems] = React.useState<NewsItem[]>([]);
-  const [selectedId, setSelectedId] = React.useState<number | null>(null);
-  const [filter, setFilter] = React.useState<NewsTopic>('ALL');
-  const [page, setPage] = React.useState(1);
+  const [selectedId, setSelectedId] = useViewState<number | null>('news.selectedId', null);
+  const [filter, setFilter] = useViewState<NewsTopic>('news.filter', 'ALL');
+  const [page, setPage] = useViewState('news.page', 1);
   const loadItems = React.useCallback(() => {
     api.news.all().then((data) => {
       setItems(data);
-      setSelectedId((current) => current || data[0]?.id || null);
+      if (!isRestored) setSelectedId((current) => current || data[0]?.id || null);
     });
   }, []);
 
@@ -1855,13 +1864,17 @@ export default function () {
   }, [loadItems]);
 
   React.useEffect(() => {
+    if (handledKey === location.key) return;
+    setHandledKey(location.key);
+    if (routeArticleId === null && routeRelatedPlayerId === null) return;
+
     setRequestedArticleId(routeArticleId);
     setRelatedPlayer(
       routeRelatedPlayerId === null
         ? null
         : { id: routeRelatedPlayerId, name: routeRelatedPlayerName },
     );
-  }, [routeArticleId, routeRelatedPlayerId, routeRelatedPlayerName, location.key]);
+  }, [location.key]);
 
   React.useEffect(() => {
     const removeWindowSendListener = api.ipc.on(
@@ -1974,16 +1987,20 @@ export default function () {
     [selected?.body, selectedHasCenteredArticleContent],
   );
 
-  React.useEffect(() => {
+  useChangeEffect(() => {
     setPage(1);
   }, [filter, relatedPlayer?.id]);
 
   React.useEffect(() => {
+    // while the stories are still loading there is only "one page"
+    if (!items.length) return;
     setPage((current) => Math.min(Math.max(1, current), totalPages));
-  }, [totalPages]);
+  }, [items.length, totalPages]);
 
+  // show the page holding the selected story, once per selection
+  const pagedSelectionRef = React.useRef(isRestored ? selectedId : null);
   React.useEffect(() => {
-    if (!selectedId) {
+    if (!selectedId || pagedSelectionRef.current === selectedId) {
       return;
     }
 
@@ -1992,6 +2009,7 @@ export default function () {
       return;
     }
 
+    pagedSelectionRef.current = selectedId;
     setPage(Math.floor(selectedIndex / NEWS_ITEMS_PER_PAGE) + 1);
   }, [filteredItems, selectedId]);
 
@@ -2025,8 +2043,12 @@ export default function () {
                     filter === item.value && 'is-active',
                   )}
                   onClick={() => {
-                    setFilter(item.value);
-                    setSelectedId(null);
+                    if (filter === item.value) {
+                      setSelectedId(null);
+                      return;
+                    }
+
+                    pushView({ 'news.filter': item.value, 'news.selectedId': null });
                   }}
                 >
                   {item.icon || item.label}

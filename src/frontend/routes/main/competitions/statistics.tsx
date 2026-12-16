@@ -8,6 +8,7 @@ import { createPortal } from 'react-dom';
 import { useOutletContext } from 'react-router-dom';
 import { Constants, Eagers, Util } from '@liga/shared';
 import { cx } from '@liga/frontend/lib';
+import { useChangeEffect, useViewState } from '@liga/frontend/hooks/view-history';
 
 const MVP_MEDAL_SRC = 'resources://competitions/mvp.png';
 
@@ -125,9 +126,9 @@ export default function Statistics(): JSX.Element {
   const { competition } = useOutletContext<RouteContextCompetitions>();
   const [players, setPlayers] = React.useState<PlayerStatsRow[]>([]);
   const [numPlayers, setNumPlayers] = React.useState(0);
-  const [page, setPage] = React.useState(1);
-  const [search, setSearch] = React.useState('');
-  const [sort, setSort] = React.useState<PlayerSort>('rating');
+  const [page, setPage] = useViewState('competitionStatistics.page', 1);
+  const [search, setSearch] = useViewState('competitionStatistics.search', '');
+  const [sort, setSort] = useViewState<PlayerSort>('competitionStatistics.sort', 'rating');
   const [loading, setLoading] = React.useState(false);
   const [competitionIds, setCompetitionIds] = React.useState<number[]>([competition.id]);
   const [mvpTooltipPosition, setMvpTooltipPosition] = React.useState<TooltipPosition | null>(null);
@@ -144,7 +145,7 @@ export default function Statistics(): JSX.Element {
     );
   }, []);
 
-  React.useEffect(() => {
+  useChangeEffect(() => {
     setPage(1);
   }, [competition.id, search, sort]);
 

@@ -10,6 +10,7 @@ import { cx } from '@liga/frontend/lib';
 import { useFormatAppShortDate } from '@liga/frontend/hooks';
 import { FaTrophy } from 'react-icons/fa';
 import { getTeamsTierLabel } from './labels';
+import { useChangeEffect, useViewState } from '@liga/frontend/hooks/view-history';
 
 type TeamCompetition = Awaited<
   ReturnType<
@@ -265,12 +266,15 @@ export default function () {
   const fmtShortDate = useFormatAppShortDate();
   const { team } = useOutletContext<RouteContextTeams>();
   const [competitions, setCompetitions] = React.useState<TeamCompetition[]>([]);
-  const [selectedTab, setSelectedTab] = React.useState<EventTab>('active');
-  const [showAllEnded, setShowAllEnded] = React.useState(false);
+  const [selectedTab, setSelectedTab] = useViewState<EventTab>('teamEvents.selectedTab', 'active');
+  const [showAllEnded, setShowAllEnded] = useViewState('teamEvents.showAllEnded', false);
 
-  React.useEffect(() => {
+  useChangeEffect(() => {
     setSelectedTab('active');
     setShowAllEnded(false);
+  }, [team.id]);
+
+  React.useEffect(() => {
     api.competitions
       .all<{
         include: {

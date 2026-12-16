@@ -12,6 +12,7 @@ import { AppStateContext } from '@liga/frontend/redux';
 import { useFormatAppShortDate } from '@liga/frontend/hooks';
 import { TeamBlazon } from '@liga/frontend/components';
 import { getTeamsRoundLabel, getTeamsTierLabel } from './labels';
+import { useChangeEffect, useViewState } from '@liga/frontend/hooks/view-history';
 
 type TeamMatch = Awaited<ReturnType<typeof api.matches.all<typeof Eagers.match>>>[number];
 type TeamCompetition = Awaited<
@@ -424,15 +425,18 @@ export default function () {
   const { team } = useOutletContext<RouteContextTeams>();
   const [matches, setMatches] = React.useState<TeamMatch[]>([]);
   const [competitions, setCompetitions] = React.useState<TeamCompetition[]>([]);
-  const [showAllResults, setShowAllResults] = React.useState(false);
+  const [showAllResults, setShowAllResults] = useViewState('teamMatches.showAllResults', false);
   const [working, setWorking] = React.useState(false);
   const now = React.useMemo(
     () => (state.profile?.date ? new Date(state.profile.date) : new Date()),
     [state.profile?.date],
   );
 
-  React.useEffect(() => {
+  useChangeEffect(() => {
     setShowAllResults(false);
+  }, [team.id]);
+
+  React.useEffect(() => {
     setWorking(true);
     api.matches
       .all({

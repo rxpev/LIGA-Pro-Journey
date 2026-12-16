@@ -43,6 +43,7 @@ import CompetitionNews from './news';
 import Participants from './participants';
 import Statistics from './statistics';
 import { SwissDetailedStandings } from './standings';
+import { useViewState } from '@liga/frontend/hooks/view-history';
 
 enum TabIdentifier {
   OVERVIEW = '/competitions',
@@ -437,11 +438,18 @@ export default function () {
   const [iemGroupStageMatches, setIemGroupStageMatches] = React.useState<
     Awaited<ReturnType<typeof api.matches.all<typeof Eagers.match>>>
   >([]);
-  const [isPlayoffsOpen, setIsPlayoffsOpen] = React.useState(false);
+  // only the player's own choice is stored; the default depends on loaded data
+  const [playoffsChoice, setPlayoffsChoice] = useViewState<{
+    competitionId: number;
+    open: boolean;
+  } | null>('competitionOverview.playoffsChoice', null);
   const [isCashCupBracketModalOpen, setIsCashCupBracketModalOpen] = React.useState(false);
   const [previewMatchId, setPreviewMatchId] = React.useState<number>();
   const [previewPosition, setPreviewPosition] = React.useState({ x: 0, y: 0 });
-  const [isCctDetailedStandingsOpen, setIsCctDetailedStandingsOpen] = React.useState(true);
+  const [isCctDetailedStandingsOpen, setIsCctDetailedStandingsOpen] = useViewState(
+    'competitionOverview.cctDetailedStandings',
+    true,
+  );
   const [majorEventName, setMajorEventName] = React.useState('Major');
   const tierSlug = competition.tier.slug as Constants.TierSlug;
   const isEseaOceaniaAdvanced =
@@ -927,32 +935,21 @@ export default function () {
     };
   }, [eseaPlayoffCompetition]);
 
-  React.useEffect(() => {
-    setIsPlayoffsOpen(
-      isAsiaRmr ||
-        (isFixedBracketQualifier && !isAsiaRmrOpenQualifier) ||
-        (isAsiaRmrOpenQualifier && hasTournamentStarted) ||
-        isCctSeries ||
-        isCctGlobalFinals ||
-        isBlastFinals ||
-        isEslChallengerGroupStage ||
-        (isIemPlayoffStage && hasTournamentStarted) ||
-        hasEseaPlayoffsStarted,
-    );
-  }, [
-    competition.id,
-    eseaPlayoffCompetition?.id,
-    hasEseaPlayoffsStarted,
-    isCctSeries,
-    isCctGlobalFinals,
-    isBlastFinals,
-    isEslChallengerGroupStage,
-    isIemPlayoffStage,
-    isAsiaRmr,
-    isFixedBracketQualifier,
-    isAsiaRmrOpenQualifier,
-    hasTournamentStarted,
-  ]);
+  const isPlayoffsOpenByDefault = Boolean(
+    isAsiaRmr ||
+      (isFixedBracketQualifier && !isAsiaRmrOpenQualifier) ||
+      (isAsiaRmrOpenQualifier && hasTournamentStarted) ||
+      isCctSeries ||
+      isCctGlobalFinals ||
+      isBlastFinals ||
+      isEslChallengerGroupStage ||
+      (isIemPlayoffStage && hasTournamentStarted) ||
+      hasEseaPlayoffsStarted,
+  );
+  const isPlayoffsOpen =
+    playoffsChoice?.competitionId === competition.id
+      ? playoffsChoice.open
+      : isPlayoffsOpenByDefault;
 
   // fetch competition start and end
   // dates when the data comes in
@@ -3246,7 +3243,9 @@ export default function () {
                 <button
                   type="button"
                   className="hover:bg-base-content/5 flex w-full items-center justify-between gap-4 px-4 py-3 text-left transition-colors"
-                  onClick={() => setIsPlayoffsOpen((value) => !value)}
+                  onClick={() =>
+                    setPlayoffsChoice({ competitionId: competition.id, open: !isPlayoffsOpen })
+                  }
                   aria-expanded={isPlayoffsOpen}
                 >
                   <span>

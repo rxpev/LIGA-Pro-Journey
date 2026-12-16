@@ -6,6 +6,7 @@ import deathsIcon from '../../../assets/faceit/deaths.png';
 import headshotIcon from '../../../assets/faceit/headshot.png';
 import { AppStateContext } from '@liga/frontend/redux';
 import { Constants, Util } from '@liga/shared';
+import { useViewState } from '@liga/frontend/hooks/view-history';
 
 type DetailedStatisticsRouteState = {
   fromFaceitDetailedStatisticsButton?: boolean;
@@ -156,13 +157,20 @@ export default function FaceitDetailedStatistics(): JSX.Element {
   const routeState = (location.state || {}) as DetailedStatisticsRouteState;
 
   const [loading, setLoading] = React.useState(true);
-  const [selectedMapKey, setSelectedMapKey] = React.useState<string | null>(null);
-  const [activeView, setActiveView] = React.useState<DetailedStatsView>(DetailedStatsView.MAPS);
+  const [selectedMapKey, setSelectedMapKey] = useViewState<string | null>(
+    'faceitStatistics.selectedMapKey',
+    null,
+  );
+  const [activeView, setActiveView] = useViewState<DetailedStatsView>(
+    'faceitStatistics.activeView',
+    DetailedStatsView.MAPS,
+  );
   const [allTimeStats, setAllTimeStats] = React.useState<AggregatedStats | null>(null);
   const [mapStats, setMapStats] = React.useState<Record<string, AggregatedStats>>({});
   const [weaponStats, setWeaponStats] = React.useState<WeaponStats[]>([]);
   const [eloHistory, setEloHistory] = React.useState<EloPoint[]>([]);
-  const [eloWindowStart, setEloWindowStart] = React.useState(0);
+  // null shows the latest matches; only paging away from them is remembered
+  const [eloPage, setEloPage] = useViewState<number | null>('faceitStatistics.eloPage', null);
   const [hoveredEloIndex, setHoveredEloIndex] = React.useState<number | null>(null);
 
   React.useEffect(() => {
@@ -219,12 +227,13 @@ export default function FaceitDetailedStatistics(): JSX.Element {
         );
         const fullEloHistory = detailedStats.eloHistory || [];
         setEloHistory(fullEloHistory);
-        setEloWindowStart(Math.max(0, fullEloHistory.length - ELO_WINDOW_SIZE));
       } finally {
         setLoading(false);
       }
     })();
   }, []);
+
+  const eloWindowStart = eloPage ?? Math.max(0, eloHistory.length - ELO_WINDOW_SIZE);
 
   React.useEffect(() => {
     setHoveredEloIndex(null);
@@ -465,9 +474,7 @@ export default function FaceitDetailedStatistics(): JSX.Element {
                       <div className="flex items-center gap-2">
                         <button
                           disabled={!canGoPrevElo}
-                          onClick={() =>
-                            setEloWindowStart((start) => Math.max(0, start - ELO_WINDOW_SIZE))
-                          }
+                          onClick={() => setEloPage(Math.max(0, eloWindowStart - ELO_WINDOW_SIZE))}
                           className="rounded bg-neutral-700 px-2 py-1 text-xs hover:bg-neutral-600 disabled:cursor-not-allowed disabled:opacity-40"
                         >
                           Prev 30
@@ -475,10 +482,10 @@ export default function FaceitDetailedStatistics(): JSX.Element {
                         <button
                           disabled={!canGoNextElo}
                           onClick={() =>
-                            setEloWindowStart((start) =>
+                            setEloPage(
                               Math.min(
                                 Math.max(0, eloHistory.length - ELO_WINDOW_SIZE),
-                                start + ELO_WINDOW_SIZE,
+                                eloWindowStart + ELO_WINDOW_SIZE,
                               ),
                             )
                           }

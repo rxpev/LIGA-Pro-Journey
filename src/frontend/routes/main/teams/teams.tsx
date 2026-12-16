@@ -23,6 +23,7 @@ import {
 } from 'react-icons/fa';
 import { getTeamsTierLabel } from './labels';
 import { Chart } from 'chart.js/auto';
+import { useViewState } from '@liga/frontend/hooks/view-history';
 
 /** @enum */
 enum TabIdentifier {
@@ -414,7 +415,10 @@ function TeamRightRail(props: {
   const [rankingHistory, setRankingHistory] = React.useState<Array<{ date: Date; rank: number }>>(
     [],
   );
-  const [rankingRange, setRankingRange] = React.useState<'year' | 'all'>('year');
+  const [rankingRange, setRankingRange] = useViewState<'year' | 'all'>(
+    'teams.rankingRange',
+    'year',
+  );
   const recentMatches = props.matches
     .filter((match) => match.competitors.some((competitor) => competitor.teamId !== props.team.id))
     .slice(0, 5);
@@ -720,15 +724,29 @@ export default function () {
   >([]);
   const [squad, setSquad] = React.useState<TeamPlayer[]>([]);
   const [rankings, setRankings] = React.useState<typeof teams>([]);
-  const [selectedRankingFederationId, setSelectedRankingFederationId] = React.useState<number>();
-  const [selectedRankingTierSlug, setSelectedRankingTierSlug] =
-    React.useState<Constants.TierSlug>();
-  const [teamSearch, setTeamSearch] = React.useState('');
-  const [showCompleteRanking, setShowCompleteRanking] = React.useState(false);
+  const [selectedRankingFederationId, setSelectedRankingFederationId] = useViewState<number>(
+    'teams.selectedRankingFederationId',
+    undefined,
+  );
+  const [selectedRankingTierSlug, setSelectedRankingTierSlug] = useViewState<Constants.TierSlug>(
+    'teams.selectedRankingTierSlug',
+    undefined,
+  );
+  const [teamSearch, setTeamSearch] = useViewState('teams.teamSearch', '');
+  const [showCompleteRanking, setShowCompleteRanking] = useViewState(
+    'teams.showCompleteRanking',
+    false,
+  );
   const requestedTeamId = React.useMemo(() => {
     const teamId = Number(searchParams.get('teamId'));
     return Number.isInteger(teamId) && teamId > 0 ? teamId : undefined;
   }, [searchParams]);
+
+  // picking another team is a step that Back can undo
+  const selectTeam = (teamId: number) => {
+    if (teamId === team?.id) return;
+    navigate({ pathname: location.pathname, search: `?teamId=${teamId}` });
+  };
 
   const displayCountry = React.useMemo(
     () =>
@@ -1045,13 +1063,20 @@ export default function () {
     }
   }, [rankingDivisionOptions, selectedRankingTierSlug]);
 
-  // preload the user's team
+  // the team on screen, remembered for Back/Forward
+  const [viewedTeamId, setViewedTeamId] = useViewState<number | null>('teams.viewedTeamId', null);
+  React.useEffect(() => {
+    if (team) setViewedTeamId(team.id);
+  }, [team?.id]);
+
+  // preload the remembered team, or else the user's team
   React.useEffect(() => {
     if (!state.profile || !teams.length || team) {
       return;
     }
 
-    setTeam(teams.find((tteam) => tteam.id === state.profile.teamId));
+    const teamId = viewedTeamId ?? state.profile.teamId;
+    setTeam(teams.find((tteam) => tteam.id === teamId));
   }, [state.profile, teams, team]);
 
   // load team from query params
@@ -1078,7 +1103,7 @@ export default function () {
     }
 
     // user has no team → pick world #1
-    if (!state.profile?.teamId) {
+    if (!state.profile?.teamId && !viewedTeamId) {
       const sorted = [...teams].sort((a, b) => b.elo - a.elo); // highest elo first
       if (sorted.length > 0) {
         setTeam(sorted[0]);
@@ -1108,7 +1133,7 @@ export default function () {
                         'cursor-pointer',
                         teamSearchResult.id === team?.id && 'bg-base-content/10',
                       )}
-                      onClick={() => setTeam(teamSearchResult)}
+                      onClick={() => selectTeam(teamSearchResult.id)}
                     >
                       <td className="w-10 px-0">
                         <TeamBlazon
@@ -1188,7 +1213,7 @@ export default function () {
                       'hover:bg-base-content/5',
                       isSelected && 'border-l-4 border-l-[#ff795b] bg-[#20303b] pl-0',
                     )}
-                    onClick={() => setTeam(teamRank)}
+                    onClick={() => selectTeam(teamRank.id)}
                   >
                     {isSelected ? (
                       <span className="flex min-h-24 min-w-0 flex-1 items-center gap-3 px-2 py-5">
@@ -1270,7 +1295,9 @@ export default function () {
                       'btn hover:bg-base-200 flex-1 rounded-none border-0 font-normal shadow-none',
                       location.pathname === TabIdentifier.ROSTER && 'btn-active!',
                     )}
-                    onClick={() => navigate(TabIdentifier.ROSTER)}
+                    onClick={() =>
+                      navigate({ pathname: TabIdentifier.ROSTER, search: location.search })
+                    }
                   >
                     Roster
                   </button>
@@ -1279,7 +1306,9 @@ export default function () {
                       'btn hover:bg-base-200 flex-1 rounded-none border-0 font-normal shadow-none',
                       location.pathname === TabIdentifier.MATCHES && 'btn-active!',
                     )}
-                    onClick={() => navigate(TabIdentifier.MATCHES)}
+                    onClick={() =>
+                      navigate({ pathname: TabIdentifier.MATCHES, search: location.search })
+                    }
                   >
                     Matches
                   </button>
@@ -1288,7 +1317,9 @@ export default function () {
                       'btn hover:bg-base-200 flex-1 rounded-none border-0 font-normal shadow-none',
                       location.pathname === TabIdentifier.EVENTS && 'btn-active!',
                     )}
-                    onClick={() => navigate(TabIdentifier.EVENTS)}
+                    onClick={() =>
+                      navigate({ pathname: TabIdentifier.EVENTS, search: location.search })
+                    }
                   >
                     Events
                   </button>
@@ -1297,7 +1328,9 @@ export default function () {
                       'btn hover:bg-base-200 flex-1 rounded-none border-0 font-normal shadow-none',
                       location.pathname === TabIdentifier.ACHIEVEMENTS && 'btn-active!',
                     )}
-                    onClick={() => navigate(TabIdentifier.ACHIEVEMENTS)}
+                    onClick={() =>
+                      navigate({ pathname: TabIdentifier.ACHIEVEMENTS, search: location.search })
+                    }
                   >
                     Achievements
                   </button>
@@ -1307,7 +1340,9 @@ export default function () {
                         'btn hover:bg-base-200 flex-1 rounded-none border-0 font-normal shadow-none',
                         location.pathname === TabIdentifier.NEWS && 'btn-active!',
                       )}
-                      onClick={() => navigate(TabIdentifier.NEWS)}
+                      onClick={() =>
+                        navigate({ pathname: TabIdentifier.NEWS, search: location.search })
+                      }
                     >
                       News
                     </button>

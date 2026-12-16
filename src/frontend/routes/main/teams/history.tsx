@@ -13,6 +13,7 @@ import { AppStateContext } from '@liga/frontend/redux';
 import { useTranslation } from '@liga/frontend/hooks';
 import { Image } from '@liga/frontend/components';
 import { getTeamsHonorLabel, getTeamsTierLabel } from './labels';
+import { useViewState } from '@liga/frontend/hooks/view-history';
 
 const HONOR_TIER_SLUGS = [
   ...Constants.Awards.filter((award) => award.type === Constants.AwardType.CHAMPION).map(
@@ -133,7 +134,10 @@ export default function () {
   const { team } = useOutletContext<RouteContextTeams>();
   const [competitions, setCompetitions] =
     React.useState<Awaited<ReturnType<typeof api.competitions.all<typeof Eagers.competition>>>>();
-  const [selectedSeasonId, setSelectedSeasonId] = React.useState<number>(-1);
+  const [selectedSeasonId, setSelectedSeasonId] = useViewState<number>(
+    'teamHistory.selectedSeasonId',
+    -1,
+  );
   const refCanvas = React.useRef<HTMLCanvasElement>();
   const rankingCanvas = React.useRef<HTMLCanvasElement>(null);
   const [rankingHistory, setRankingHistory] = React.useState<Array<{ date: Date; rank: number }>>(

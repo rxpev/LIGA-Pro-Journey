@@ -8,6 +8,7 @@ import { Link, useOutletContext } from 'react-router-dom';
 import { cx } from '@liga/frontend/lib';
 import { Constants, Eagers, Util } from '@liga/shared';
 import swissTeamPlaceholder from '@liga/frontend/assets/swiss/teamplaceholder.svg';
+import { useViewState } from '@liga/frontend/hooks/view-history';
 
 type Competition = RouteContextCompetitions['competition'];
 type ParticipantSlot = {
@@ -1266,7 +1267,10 @@ export default function () {
     competition.tier.slug === Constants.TierSlug.CCT_OCE_SERIES ? 8 : 16;
 
   const [hoveredTeamId, setHoveredTeamId] = React.useState<number | null>(null);
-  const [isLineupsVisible, setIsLineupsVisible] = React.useState(false);
+  const [isLineupsVisible, setIsLineupsVisible] = useViewState(
+    'competitionParticipants.isLineupsVisible',
+    false,
+  );
 
   const [startersByTeamId, setStartersByTeamId] = React.useState<
     Record<number, Awaited<ReturnType<typeof api.competitions.participantLineup>>>

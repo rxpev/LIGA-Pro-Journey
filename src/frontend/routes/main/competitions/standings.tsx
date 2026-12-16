@@ -16,6 +16,7 @@ import swissArrowRed from '@liga/frontend/assets/swiss/arrowsred.png';
 import swissArrowGreenSingle from '@liga/frontend/assets/swiss/greenarrowsingle.png';
 import swissArrowRedSingle from '@liga/frontend/assets/swiss/redarrowsingle.png';
 import swissTeamPlaceholder from '@liga/frontend/assets/swiss/teamplaceholder.svg';
+import { useViewState } from '@liga/frontend/hooks/view-history';
 
 type Match = Awaited<ReturnType<typeof api.matches.all<typeof Eagers.match>>>[number];
 type Competition = RouteContextCompetitions['competition'];
@@ -876,7 +877,8 @@ export default function () {
     React.useState<Awaited<ReturnType<typeof api.matches.all<typeof Eagers.match>>>>();
   const [swissMatches, setSwissMatches] =
     React.useState<Awaited<ReturnType<typeof api.matches.all<typeof Eagers.match>>>>();
-  const [isSwissDetailedView, setIsSwissDetailedView] = React.useState(
+  const [isSwissDetailedView, setIsSwissDetailedView] = useViewState(
+    `standings.swissDetailed.${competition.id}`,
     [Constants.TierSlug.MAJOR_CHALLENGERS_STAGE, Constants.TierSlug.MAJOR_LEGENDS_STAGE].includes(
       competition.tier.slug as Constants.TierSlug,
     ),

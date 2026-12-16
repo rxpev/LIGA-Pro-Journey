@@ -636,7 +636,7 @@ function Root() {
                 )}
                 onClick={() => (document.activeElement as HTMLElement)?.blur()}
               >
-                <Link to={id}>
+                <Link to={id} state={{ freshTab: true }}>
                   {name}
                   {id.includes('inbox') && state.emails.some((email) => !email.read) && (
                     <span className="badge-xxs badge badge-info" />
@@ -674,7 +674,7 @@ function Root() {
                     ),
                 )}
                 disabled={state.working}
-                onClick={() => navigate(id)}
+                onClick={() => navigate(id, { state: { freshTab: true } })}
               >
                 {name}
                 {id.includes('inbox') && state.emails.some((email) => !email.read) && (

@@ -24,6 +24,7 @@ import {
   FaSearch,
   FaUsers,
 } from 'react-icons/fa';
+import { useViewState } from '@liga/frontend/hooks/view-history';
 
 type RosterStabilityStatus = Awaited<ReturnType<typeof api.emails.rosterStabilityStatus>>;
 
@@ -166,9 +167,9 @@ export default function Inbox() {
   const location = useLocation();
   const fmtDate = useFormatAppDate();
   const { state, dispatch } = React.useContext(AppStateContext);
-  const [selected, setSelected] = React.useState<number | null>(null);
-  const [search, setSearch] = React.useState('');
-  const [folder, setFolder] = React.useState<'all' | 'archived'>('all');
+  const [selected, setSelected] = useViewState<number | null>('inbox.selected', null);
+  const [search, setSearch] = useViewState('inbox.search', '');
+  const [folder, setFolder] = useViewState<'all' | 'archived'>('inbox.folder', 'all');
   const [archivedIds, setArchivedIds] = React.useState<number[]>([]);
   const [archiveStorageKey, setArchiveStorageKey] = React.useState<string | null>(null);
   const [archiveHydrated, setArchiveHydrated] = React.useState(false);
@@ -287,6 +288,9 @@ export default function Inbox() {
   );
 
   React.useEffect(() => {
+    // the archive is read asynchronously; until then the folders are incomplete
+    if (!archiveHydrated) return;
+
     if (selected == null && visible.length) {
       setSelected(visible[0].fromId);
       return;
@@ -295,7 +299,7 @@ export default function Inbox() {
     if (selected != null && !visible.some((conversation) => conversation.fromId === selected)) {
       setSelected(visible[0]?.fromId ?? null);
     }
-  }, [visible, selected]);
+  }, [archiveHydrated, visible, selected]);
 
   const active = visible.find((conversation) => conversation.fromId === selected) ?? null;
   const contactPlayerId = getPersonaPlayerId(active?.from.role);
@@ -320,17 +324,25 @@ export default function Inbox() {
     };
   }, [contactPlayerId]);
 
+  // the history entry whose "select this conversation" request has been applied,
+  // so that Back returns to whatever was selected afterwards
+  const [handledKey, setHandledKey] = useViewState('inbox.handledKey', '');
+
   React.useEffect(() => {
     const read = (location.state as any)?.trialInformationRead;
     if (!read?.transferId) return;
     setReadTrialTransfers((current) => new Set(current).add(Number(read.transferId)));
     const email = state.emails.find((item) => item.id === Number(read.emailId));
-    if (email) setSelected(email.fromId);
+    if (email && handledKey !== location.key) {
+      setHandledKey(location.key);
+      setSelected(email.fromId);
+    }
   }, [location.state, state.emails]);
 
   React.useEffect(() => {
     const selectedFromId = Number((location.state as any)?.selectedFromId);
-    if (Number.isInteger(selectedFromId) && selectedFromId > 0) {
+    if (Number.isInteger(selectedFromId) && selectedFromId > 0 && handledKey !== location.key) {
+      setHandledKey(location.key);
       setFolder('all');
       setSelected(selectedFromId);
     }

@@ -2,6 +2,7 @@ import React from "react";
 import { useLocation, useNavigate } from "react-router-dom";
 import faceitLogo from "../../../assets/faceit/faceit.png";
 import { getFaceitRankBadge, LEVEL_IMAGES, LeaderboardPlayer } from "./faceit";
+import { useViewState } from '@liga/frontend/hooks/view-history';
 
 type RankingsRouteState = {
   fromFaceitRankingsButton?: boolean;
@@ -35,9 +36,9 @@ export default function FaceitRankings(): JSX.Element {
 
   const [players, setPlayers] = React.useState<LeaderboardPlayer[]>([]);
   const [availableCountries, setAvailableCountries] = React.useState<Array<{ code: string; name: string }>>([]);
-  const [region, setRegion] = React.useState<RegionFilter>("ALL");
-  const [countryCode, setCountryCode] = React.useState<string>("ALL");
-  const [page, setPage] = React.useState(1);
+  const [region, setRegion] = useViewState<RegionFilter>('faceitRankings.region', "ALL");
+  const [countryCode, setCountryCode] = useViewState<string>('faceitRankings.countryCode', "ALL");
+  const [page, setPage] = useViewState('faceitRankings.page', 1);
   const [totalPages, setTotalPages] = React.useState(0);
   const [totalPlayers, setTotalPlayers] = React.useState(0);
   const [loading, setLoading] = React.useState(true);

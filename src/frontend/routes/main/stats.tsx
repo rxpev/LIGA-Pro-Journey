@@ -23,8 +23,9 @@ import {
   FaTrophy,
 } from 'react-icons/fa';
 import { GiCrossedSwords } from 'react-icons/gi';
-import { Link, useLocation } from 'react-router-dom';
+import { Link, useLocation, useNavigate } from 'react-router-dom';
 import CompetitionLocationTag from './competitions/competition-location-tag';
+import { useChangeEffect, usePushView, useViewState } from '@liga/frontend/hooks/view-history';
 
 declare const require: {
   context: (
@@ -1042,8 +1043,9 @@ export default function LeagueStatsConcept(): JSX.Element {
   const location = useLocation();
   const formatAppDate = useFormatAppDate();
   const [loading, setLoading] = React.useState(true);
-  const [activeTab, setActiveTab] = React.useState<StatsTab>(StatsTab.INDIVIDUAL);
-  const [activeDetailView, setActiveDetailView] = React.useState<StatsDetailView>(
+  const [activeTab, setActiveTab] = useViewState<StatsTab>('stats.activeTab', StatsTab.INDIVIDUAL);
+  const [activeDetailView, setActiveDetailView] = useViewState<StatsDetailView>(
+    'stats.activeDetailView',
     StatsDetailView.MATCH_HISTORY,
   );
   const [matches, setMatches] = React.useState<MatchRecord[]>([]);
@@ -1067,58 +1069,105 @@ export default function LeagueStatsConcept(): JSX.Element {
   const [globalPlayerTeams, setGlobalPlayerTeams] = React.useState<Array<any>>([]);
   const [globalPlayerCountries, setGlobalPlayerCountries] = React.useState<Array<any>>([]);
   const [numGlobalPlayers, setNumGlobalPlayers] = React.useState(0);
-  const [globalPlayerPage, setGlobalPlayerPage] = React.useState(1);
+  const [globalPlayerPage, setGlobalPlayerPage] = useViewState('stats.globalPlayerPage', 1);
   const [careerStints, setCareerStints] = React.useState<CareerStintRecord[]>([]);
-  const [selectedCompetitionGroup, setSelectedCompetitionGroup] = React.useState<string>('');
-  const [selectedMap, setSelectedMap] = React.useState<string>('');
-  const [selectedSeason, setSelectedSeason] = React.useState<string>('');
-  const [selectedTimeframe, setSelectedTimeframe] = React.useState<TimeframeOption>('');
-  const [selectedMatchType, setSelectedMatchType] = React.useState<MatchTypeOption>('');
+  const [selectedCompetitionGroup, setSelectedCompetitionGroup] = useViewState<string>(
+    'stats.selectedCompetitionGroup',
+    '',
+  );
+  const [selectedMap, setSelectedMap] = useViewState<string>('stats.selectedMap', '');
+  const [selectedSeason, setSelectedSeason] = useViewState<string>('stats.selectedSeason', '');
+  const [selectedTimeframe, setSelectedTimeframe] = useViewState<TimeframeOption>(
+    'stats.selectedTimeframe',
+    '',
+  );
+  const [selectedMatchType, setSelectedMatchType] = useViewState<MatchTypeOption>(
+    'stats.selectedMatchType',
+    '',
+  );
   const [selectedCompetitionStage, setSelectedCompetitionStage] =
-    React.useState<CompetitionStageOption>('');
-  const [selectedCareerTeamId, setSelectedCareerTeamId] = React.useState<string>('');
-  const [selectedTeammateId, setSelectedTeammateId] = React.useState<string>('');
-  const [selectedGlobalPlayerId, setSelectedGlobalPlayerId] = React.useState<string>('');
-  const [selectedGlobalPlayerPreviewId, setSelectedGlobalPlayerPreviewId] =
-    React.useState<string>('');
+    useViewState<CompetitionStageOption>('stats.selectedCompetitionStage', '');
+  const [selectedCareerTeamId, setSelectedCareerTeamId] = useViewState<string>(
+    'stats.selectedCareerTeamId',
+    '',
+  );
+  const [selectedTeammateId, setSelectedTeammateId] = useViewState<string>(
+    'stats.selectedTeammateId',
+    '',
+  );
+  const [selectedGlobalPlayerId, setSelectedGlobalPlayerId] = useViewState<string>(
+    'stats.selectedGlobalPlayerId',
+    '',
+  );
+  const [selectedGlobalPlayerPreviewId, setSelectedGlobalPlayerPreviewId] = useViewState<string>(
+    'stats.selectedGlobalPlayerPreviewId',
+    '',
+  );
   const [globalPlayerPreviewProfile, setGlobalPlayerPreviewProfile] = React.useState<any>(null);
   const [globalPlayerPreviewAwards, setGlobalPlayerPreviewAwards] = React.useState({
     wins: 0,
     mvps: 0,
   });
   const [selectedGlobalDetailCompetitionGroup, setSelectedGlobalDetailCompetitionGroup] =
-    React.useState<string>('');
-  const [selectedGlobalDetailMap, setSelectedGlobalDetailMap] = React.useState<string>('');
-  const [selectedGlobalDetailSeason, setSelectedGlobalDetailSeason] = React.useState<string>('');
+    useViewState<string>('stats.selectedGlobalDetailCompetitionGroup', '');
+  const [selectedGlobalDetailMap, setSelectedGlobalDetailMap] = useViewState<string>(
+    'stats.selectedGlobalDetailMap',
+    '',
+  );
+  const [selectedGlobalDetailSeason, setSelectedGlobalDetailSeason] = useViewState<string>(
+    'stats.selectedGlobalDetailSeason',
+    '',
+  );
   const [selectedGlobalDetailTimeframe, setSelectedGlobalDetailTimeframe] =
-    React.useState<TimeframeOption>('');
+    useViewState<TimeframeOption>('stats.selectedGlobalDetailTimeframe', '');
   const [selectedGlobalDetailMatchType, setSelectedGlobalDetailMatchType] =
-    React.useState<MatchTypeOption>('');
+    useViewState<MatchTypeOption>('stats.selectedGlobalDetailMatchType', '');
   const [selectedGlobalDetailCompetitionStage, setSelectedGlobalDetailCompetitionStage] =
-    React.useState<CompetitionStageOption>('');
+    useViewState<CompetitionStageOption>('stats.selectedGlobalDetailCompetitionStage', '');
   const [selectedGlobalDetailCareerTeamId, setSelectedGlobalDetailCareerTeamId] =
-    React.useState<string>('');
-  const [selectedGlobalListTeamId, setSelectedGlobalListTeamId] = React.useState<string>('');
-  const [selectedGlobalYear, setSelectedGlobalYear] = React.useState<string>('');
-  const [selectedGlobalMatchType, setSelectedGlobalMatchType] = React.useState<MatchTypeOption>('');
-  const [selectedGlobalPlayerName, setSelectedGlobalPlayerName] = React.useState('');
-  const [selectedGlobalFederationSlug, setSelectedGlobalFederationSlug] =
-    React.useState<string>('');
-  const [selectedGlobalCountryCode, setSelectedGlobalCountryCode] = React.useState('');
-  const [selectedGlobalPlayerRole, setSelectedGlobalPlayerRole] = React.useState('');
-  const [selectedGlobalTransferStatus, setSelectedGlobalTransferStatus] = React.useState<
+    useViewState<string>('stats.selectedGlobalDetailCareerTeamId', '');
+  const [selectedGlobalListTeamId, setSelectedGlobalListTeamId] = useViewState<string>(
+    'stats.selectedGlobalListTeamId',
+    '',
+  );
+  const [selectedGlobalYear, setSelectedGlobalYear] = useViewState<string>(
+    'stats.selectedGlobalYear',
+    '',
+  );
+  const [selectedGlobalMatchType, setSelectedGlobalMatchType] = useViewState<MatchTypeOption>(
+    'stats.selectedGlobalMatchType',
+    '',
+  );
+  const [selectedGlobalPlayerName, setSelectedGlobalPlayerName] = useViewState(
+    'stats.selectedGlobalPlayerName',
+    '',
+  );
+  const [selectedGlobalFederationSlug, setSelectedGlobalFederationSlug] = useViewState<string>(
+    'stats.selectedGlobalFederationSlug',
+    '',
+  );
+  const [selectedGlobalCountryCode, setSelectedGlobalCountryCode] = useViewState(
+    'stats.selectedGlobalCountryCode',
+    '',
+  );
+  const [selectedGlobalPlayerRole, setSelectedGlobalPlayerRole] = useViewState(
+    'stats.selectedGlobalPlayerRole',
+    '',
+  );
+  const [selectedGlobalTransferStatus, setSelectedGlobalTransferStatus] = useViewState<
     '' | 'active' | 'freeAgent' | 'listed' | 'retired'
-  >('');
-  const [selectedGlobalPlayerTierId, setSelectedGlobalPlayerTierId] = React.useState<string>(
+  >('stats.selectedGlobalTransferStatus', '');
+  const [selectedGlobalPlayerTierId, setSelectedGlobalPlayerTierId] = useViewState<string>(
+    'stats.selectedGlobalPlayerTierId',
     String(Constants.Prestige.indexOf(Constants.TierSlug.LEAGUE_PRO)),
   );
-  const [selectedGlobalPlayerSort, setSelectedGlobalPlayerSort] = React.useState<
+  const [selectedGlobalPlayerSort, setSelectedGlobalPlayerSort] = useViewState<
     'rating' | 'kills' | 'deaths' | 'maps' | 'majorWins' | 'name' | 'team'
-  >('rating');
-  const [matchPage, setMatchPage] = React.useState(1);
-  const [teammatePage, setTeammatePage] = React.useState(1);
-  const [tournamentPage, setTournamentPage] = React.useState(1);
-  const [weaponPage, setWeaponPage] = React.useState(1);
+  >('stats.selectedGlobalPlayerSort', 'rating');
+  const [matchPage, setMatchPage] = useViewState('stats.matchPage', 1);
+  const [teammatePage, setTeammatePage] = useViewState('stats.teammatePage', 1);
+  const [tournamentPage, setTournamentPage] = useViewState('stats.tournamentPage', 1);
+  const [weaponPage, setWeaponPage] = useViewState('stats.weaponPage', 1);
   const [globalPlayersLoading, setGlobalPlayersLoading] = React.useState(false);
   const [globalPlayerFilterRevision, setGlobalPlayerFilterRevision] = React.useState(0);
   const [globalPlayerMatchesLoading, setGlobalPlayerMatchesLoading] = React.useState(false);
@@ -1170,6 +1219,43 @@ export default function LeagueStatsConcept(): JSX.Element {
     setGlobalPlayerMatches([]);
     setActiveDetailView(StatsDetailView.MATCH_HISTORY);
   }, []);
+  const pushView = usePushView();
+  const openStatsTab = (tab: StatsTab) => {
+    if (tab === activeTab && !selectedGlobalPlayerId) {
+      setActiveDetailView(StatsDetailView.MATCH_HISTORY);
+      return;
+    }
+
+    pushView({
+      'stats.activeTab': tab,
+      'stats.activeDetailView': StatsDetailView.MATCH_HISTORY,
+      'stats.selectedGlobalPlayerId': '',
+    });
+  };
+  const navigate = useNavigate();
+  // "Back to players" is the same step as Back when the list opened this player
+  const backToPlayers = () => {
+    const patch = (location.state as { viewPatch?: Record<string, unknown> } | null)?.viewPatch;
+    if (patch?.['stats.selectedGlobalPlayerId']) {
+      navigate(-1);
+      return;
+    }
+
+    closeGlobalPlayerDetail();
+  };
+  const openGlobalPlayer = (playerId: number) =>
+    pushView({
+      'stats.activeTab': StatsTab.GLOBAL_PLAYERS,
+      'stats.activeDetailView': StatsDetailView.MATCH_HISTORY,
+      'stats.selectedGlobalPlayerId': String(playerId),
+      'stats.selectedGlobalDetailCompetitionGroup': '',
+      'stats.selectedGlobalDetailMap': '',
+      'stats.selectedGlobalDetailSeason': '',
+      'stats.selectedGlobalDetailTimeframe': '',
+      'stats.selectedGlobalDetailMatchType': '',
+      'stats.selectedGlobalDetailCompetitionStage': '',
+      'stats.selectedGlobalDetailCareerTeamId': '',
+    });
 
   const settingsAll = React.useMemo(() => {
     if (!state.profile) {
@@ -1260,18 +1346,23 @@ export default function LeagueStatsConcept(): JSX.Element {
       );
   }, [canViewGlobalPlayerStats]);
 
+  // so that Back returns to what was selected on that entry afterwards
+  const [handledKey, setHandledKey] = useViewState('stats.handledKey', '');
+
   React.useEffect(() => {
     const routeState = location.state as StatsRouteState | null;
     const playerId = Number(routeState?.playerId);
 
     if (
       !canViewGlobalPlayerStats ||
+      handledKey === location.key ||
       routeState?.tab !== 'GLOBAL_PLAYERS' ||
       !Number.isFinite(playerId)
     ) {
       return;
     }
 
+    setHandledKey(location.key);
     setSelectedGlobalDetailCompetitionGroup('');
     setSelectedGlobalDetailMap('');
     setSelectedGlobalDetailSeason('');
@@ -1651,6 +1742,7 @@ export default function LeagueStatsConcept(): JSX.Element {
     if (
       isGlobalPlayerDetailView &&
       selectedGlobalDetailCareerTeamId &&
+      careerTeamOptions.length &&
       !careerTeamOptions.some((team) => String(team.id) === selectedGlobalDetailCareerTeamId)
     ) {
       setSelectedGlobalDetailCareerTeamId('');
@@ -1842,7 +1934,7 @@ export default function LeagueStatsConcept(): JSX.Element {
 
   React.useEffect(() => {
     if (!teammates.length) {
-      setSelectedTeammateId('');
+      if (!loading) setSelectedTeammateId('');
       return;
     }
 
@@ -1852,14 +1944,15 @@ export default function LeagueStatsConcept(): JSX.Element {
     ) {
       setSelectedTeammateId(String(teammates[0].id));
     }
-  }, [teammates, selectedTeammateId]);
+  }, [loading, teammates, selectedTeammateId]);
 
   React.useEffect(() => {
+    if (loading) return;
     const totalPages = Math.max(1, Math.ceil(teammates.length / TeammatePageSize));
     setTeammatePage((page) => Math.min(page, totalPages));
-  }, [teammates.length]);
+  }, [loading, teammates.length]);
 
-  React.useEffect(() => {
+  useChangeEffect(() => {
     setMatchPage(1);
     setWeaponPage(1);
   }, [
@@ -1882,7 +1975,7 @@ export default function LeagueStatsConcept(): JSX.Element {
     selectedGlobalPlayerId,
   ]);
 
-  React.useEffect(() => {
+  useChangeEffect(() => {
     setGlobalPlayerPage(1);
   }, [
     selectedGlobalListTeamId,
@@ -1893,7 +1986,7 @@ export default function LeagueStatsConcept(): JSX.Element {
     selectedGlobalYear,
   ]);
 
-  React.useEffect(() => {
+  useChangeEffect(() => {
     setTournamentPage(1);
   }, [
     activeTab,
@@ -3572,15 +3665,7 @@ export default function LeagueStatsConcept(): JSX.Element {
                         aria-label={`View ${player.name}'s statistics`}
                         onClick={(event) => {
                           event.stopPropagation();
-                          setSelectedGlobalDetailCompetitionGroup('');
-                          setSelectedGlobalDetailMap('');
-                          setSelectedGlobalDetailSeason('');
-                          setSelectedGlobalDetailTimeframe('');
-                          setSelectedGlobalDetailMatchType('');
-                          setSelectedGlobalDetailCompetitionStage('');
-                          setSelectedGlobalDetailCareerTeamId('');
-                          setSelectedGlobalPlayerId(String(player.id));
-                          setActiveDetailView(StatsDetailView.MATCH_HISTORY);
+                          openGlobalPlayer(player.id);
                         }}
                       >
                         <FaChevronRight />
@@ -3628,13 +3713,7 @@ export default function LeagueStatsConcept(): JSX.Element {
                     <button
                       key={tab}
                       className={cx(activeTab === tab && 'is-active')}
-                      onClick={() => {
-                        if (selectedGlobalPlayerId) {
-                          closeGlobalPlayerDetail();
-                        }
-                        setActiveDetailView(StatsDetailView.MATCH_HISTORY);
-                        setActiveTab(tab);
-                      }}
+                      onClick={() => openStatsTab(tab)}
                     >
                       {tab === StatsTab.INDIVIDUAL
                         ? 'Individual'
@@ -4007,10 +4086,7 @@ export default function LeagueStatsConcept(): JSX.Element {
               <div className="space-y-3">
                 {activeTab === StatsTab.GLOBAL_PLAYERS && (
                   <header className="flex items-center justify-between">
-                    <button
-                      className="btn btn-ghost btn-sm rounded-none"
-                      onClick={closeGlobalPlayerDetail}
-                    >
+                    <button className="btn btn-ghost btn-sm rounded-none" onClick={backToPlayers}>
                       Back to players
                     </button>
                     <span className="text-base-content/60 text-xs">

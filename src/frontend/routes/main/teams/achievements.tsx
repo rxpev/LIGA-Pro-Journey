@@ -9,6 +9,7 @@ import { Constants, Util } from '@liga/shared';
 import { cx } from '@liga/frontend/lib';
 import { FaTrophy } from 'react-icons/fa';
 import { getTeamsTierLabel } from './labels';
+import { useChangeEffect, useViewState } from '@liga/frontend/hooks/view-history';
 
 type TeamCompetition = Awaited<
   ReturnType<
@@ -288,10 +289,16 @@ function PlacementCell(props: { kind: AchievementRow['placementKind']; label: st
 export default function () {
   const { team } = useOutletContext<RouteContextTeams>();
   const [competitions, setCompetitions] = React.useState<TeamCompetition[]>([]);
-  const [selectedTab, setSelectedTab] = React.useState<AchievementTab>('major');
+  const [selectedTab, setSelectedTab] = useViewState<AchievementTab>(
+    'teamAchievements.selectedTab',
+    'major',
+  );
+
+  useChangeEffect(() => {
+    setSelectedTab('major');
+  }, [team.id]);
 
   React.useEffect(() => {
-    setSelectedTab('major');
     api.competitions
       .all<{
         include: {

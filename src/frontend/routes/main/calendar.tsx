@@ -42,6 +42,7 @@ import {
   FaFileContract,
   FaTrophy,
 } from 'react-icons/fa';
+import { useChangeEffect, usePushView, useViewState } from '@liga/frontend/hooks/view-history';
 
 // The calendar previously used Eagers.match, which also loads every competitor
 // and player registered for each competition. A busy month could therefore
@@ -1261,14 +1262,21 @@ export default function () {
   const navigate = useNavigate();
   const { state } = React.useContext(AppStateContext);
   const playerId = state.profile?.player?.id ?? null;
-  const [current, setCurrent] = React.useState(state.profile?.date || new Date());
+  const [current, setCurrent] = useViewState('calendar.current', state.profile?.date || new Date());
   const defaultMode = React.useMemo<CalendarMode>(
     () => (state.profile?.teamId ? 'mine' : 'global'),
     [state.profile?.teamId],
   );
-  const [mode, setMode] = React.useState<CalendarMode>(defaultMode);
-  const [selectedDate, setSelectedDate] = React.useState(state.profile?.date || new Date());
-  const [spotlight, setSpotlight] = React.useState<CalendarMatch>();
+  const [mode, setMode] = useViewState<CalendarMode>('calendar.mode', defaultMode);
+  const [selectedDate, setSelectedDate] = useViewState(
+    'calendar.selectedDate',
+    state.profile?.date || new Date(),
+  );
+  const [spotlight, setSpotlight] = useViewState<CalendarMatch | undefined>(
+    'calendar.spotlight',
+    undefined,
+  );
+  const pushView = usePushView();
   const [datePicker, setDatePicker] = React.useState<'month' | 'year'>();
   const datePickerRef = React.useRef<HTMLDivElement>(null);
   const [hoveredYearlyCompetitionId, setHoveredYearlyCompetitionId] = React.useState<number>();
@@ -1307,9 +1315,12 @@ export default function () {
     [state.profile?.settings],
   );
 
-  React.useEffect(() => {
+  useChangeEffect(() => {
     setMode(defaultMode);
   }, [defaultMode]);
+  const selectMode = (nextMode: CalendarMode) => {
+    if (nextMode !== mode) pushView({ 'calendar.mode': nextMode });
+  };
 
   React.useEffect(() => {
     if (mode === 'yearly') {
@@ -2123,7 +2134,7 @@ export default function () {
     [careerEntriesByDate, selectedDate],
   );
 
-  React.useEffect(() => {
+  useChangeEffect(() => {
     setSpotlight(undefined);
   }, [selectedDate, mode]);
 
@@ -2143,18 +2154,18 @@ export default function () {
     <div className="calendar-dashboard">
       <header className="calendar-toolbar">
         <nav className="mode-tabs" aria-label="Calendar view">
-          <button className={cx(mode === 'mine' && 'is-active')} onClick={() => setMode('mine')}>
+          <button className={cx(mode === 'mine' && 'is-active')} onClick={() => selectMode('mine')}>
             My Calendar
           </button>
           <button
             className={cx(mode === 'global' && 'is-active')}
-            onClick={() => setMode('global')}
+            onClick={() => selectMode('global')}
           >
             Global Calendar
           </button>
           <button
             className={cx(mode === 'yearly' && 'is-active')}
-            onClick={() => setMode('yearly')}
+            onClick={() => selectMode('yearly')}
           >
             Yearly Overview
           </button>
@@ -3529,9 +3540,11 @@ export default function () {
                 type="button"
                 className="btn btn-outline btn-sm w-full"
                 onClick={() => {
-                  setCalendarCurrent(yearlyCalendarAction.date);
-                  setSelectedDate(clampCalendarDate(yearlyCalendarAction.date));
-                  setMode('global');
+                  pushView({
+                    'calendar.mode': 'global',
+                    'calendar.current': clampCalendarDate(yearlyCalendarAction.date),
+                    'calendar.selectedDate': clampCalendarDate(yearlyCalendarAction.date),
+                  });
                   setYearlyCalendarAction(undefined);
                 }}
               >
