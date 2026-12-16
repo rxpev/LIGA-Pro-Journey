@@ -66,6 +66,12 @@ function getPlacementLabel(position: number, count: number) {
 }
 
 function getMajorPlacementLabel(tierSlug: string, position: number) {
+  // Open qualifiers stop once the berths are decided, so all qualifiers share one placement.
+  const qualifiers = Util.getMajorOpenQualifierAdvancementEnd(tierSlug as Constants.TierSlug);
+  if (qualifiers && position <= qualifiers) {
+    return getPlacementLabel(1, qualifiers);
+  }
+
   if (tierSlug === Constants.TierSlug.MAJOR_CHALLENGERS_STAGE) {
     // The Challengers standings are stage-local. Teams that do not advance to
     // Legends occupy the final eight places of the 24-team Major.

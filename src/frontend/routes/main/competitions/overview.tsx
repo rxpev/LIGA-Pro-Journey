@@ -1955,7 +1955,15 @@ export default function () {
         .sort((a, b) => a.position - b.position || a.seed - b.seed);
       const claimedCompetitorIds = new Set<number>();
 
-      return getKnockoutPlacementRanges(rmrOpenQualifier.size).flatMap(([start, end]) =>
+      // The bracket stops once the berths are decided, so all qualifiers share one placement.
+      const placementRanges: Array<[number, number]> = [
+        [1, rmrOpenQualifier.qualifiers],
+        ...getKnockoutPlacementRanges(rmrOpenQualifier.size).filter(
+          ([start]) => start > rmrOpenQualifier.qualifiers,
+        ),
+      ];
+
+      return placementRanges.flatMap(([start, end]) =>
         Array.from({ length: end - start + 1 }, () => {
           const competitor = positionedCompetitors.find(
             (entry) =>
@@ -3837,19 +3845,21 @@ export default function () {
               }
               mode={isBracketStandings ? 'ranking' : isSwiss ? 'swiss' : undefined}
               placementRanges={
-                isIemEvent
-                  ? [
-                      [1, 1],
-                      [2, 2],
-                      [3, 4],
-                      [5, 6],
-                      [7, 8],
-                      [9, 12],
-                      [13, 16],
-                    ]
-                  : isAsiaRmr || isAmericasRmr
-                    ? getKnockoutPlacementRanges(isAmericasRmr ? 16 : 8, true)
-                    : undefined
+                rmrOpenQualifier
+                  ? [[1, rmrOpenQualifier.qualifiers]]
+                  : isIemEvent
+                    ? [
+                        [1, 1],
+                        [2, 2],
+                        [3, 4],
+                        [5, 6],
+                        [7, 8],
+                        [9, 12],
+                        [13, 16],
+                      ]
+                    : isAsiaRmr || isAmericasRmr
+                      ? getKnockoutPlacementRanges(isAmericasRmr ? 16 : 8, true)
+                      : undefined
               }
               hidePoints={isCashCupStyleStandings || isBracketStandings}
               teamLink={(team) => `/teams?teamId=${team.id}`}

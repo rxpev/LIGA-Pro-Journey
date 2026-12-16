@@ -228,29 +228,41 @@ function getPlacement(competitions: TeamCompetition[], teamId: number) {
     ),
   );
 
-  const competitor = placementCompetitions
-    .flatMap((competition) => competition.competitors)
-    .filter((item) => item.teamId === teamId && item.position)
-    .sort((a, b) => (a.position || Infinity) - (b.position || Infinity))[0];
-
-  return competitor?.position || null;
+  return (
+    placementCompetitions
+      .flatMap((competition) =>
+        competition.competitors
+          .filter((item) => item.teamId === teamId && item.position)
+          .map((item) => ({
+            position: item.position,
+            tierSlug: competition.tier.slug as Constants.TierSlug,
+          })),
+      )
+      .sort((a, b) => a.position - b.position)[0] || null
+  );
 }
 
-function PlacementBadge(props: { position: number | null }) {
-  if (!props.position || props.position > 4) {
+function PlacementBadge(props: { placement: ReturnType<typeof getPlacement> }) {
+  if (!props.placement || props.placement.position > 4) {
     return null;
   }
 
-  const label =
-    props.position <= 2 ? `${props.position}${props.position === 1 ? 'st' : 'nd'}` : '3-4th';
+  const { position, tierSlug } = props.placement;
+  const qualifiers = Util.getMajorOpenQualifierAdvancementEnd(tierSlug) || 1;
+  const isSharedQualification = qualifiers > 1 && position <= qualifiers;
+  const label = isSharedQualification
+    ? `1-${Util.toOrdinalSuffix(qualifiers)}`
+    : position <= 2
+      ? Util.toOrdinalSuffix(position)
+      : '3-4th';
 
   return (
     <span
       className={cx(
         'inline-flex min-w-[76px] items-center justify-center gap-1 rounded px-3 py-1 text-xs font-bold text-[#1f2630]',
-        props.position === 1 && 'bg-[#e6bf19]',
-        props.position === 2 && 'bg-[#d7d8d4]',
-        props.position >= 3 && 'bg-[#c77a2d]',
+        (position === 1 || isSharedQualification) && 'bg-[#e6bf19]',
+        position === 2 && !isSharedQualification && 'bg-[#d7d8d4]',
+        position >= 3 && !isSharedQualification && 'bg-[#c77a2d]',
       )}
     >
       <FaTrophy />
@@ -395,7 +407,7 @@ export default function () {
                 </p>
               </div>
               <div className="text-right">
-                {selectedTab === 'ended' && <PlacementBadge position={placement} />}
+                {selectedTab === 'ended' && <PlacementBadge placement={placement} />}
               </div>
             </Link>
           );

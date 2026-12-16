@@ -489,6 +489,14 @@ export default function () {
                       return;
                     }
                     const competitionLabel = buildCompetitionLabel(competition);
+                    const qualifiers =
+                      Util.getMajorOpenQualifierAdvancementEnd(
+                        competition.tier.slug as Constants.TierSlug,
+                      ) || 1;
+                    const positionLabel =
+                      qualifiers > 1 && competitor.position <= qualifiers
+                        ? `1st\u2013${Util.toOrdinalSuffix(qualifiers)}`
+                        : Util.toOrdinalSuffix(competitor.position);
                     const isHonorWinner =
                       competitor.position === 1 &&
                       HONOR_TIER_SLUGS.includes(competition.tier.slug as Constants.TierSlug);
@@ -498,9 +506,12 @@ export default function () {
                           {competitionLabel}
                         </td>
                         <td
-                          className={cx('text-center', isHonorWinner && 'text-warning font-bold')}
+                          className={cx(
+                            'text-center whitespace-nowrap',
+                            isHonorWinner && 'text-warning font-bold',
+                          )}
                         >
-                          {Util.toOrdinalSuffix(competitor.position)}
+                          {positionLabel}
                         </td>
                         <td className="text-center">{competitor.win}</td>
                         <td className="text-center">{competitor.loss}</td>

@@ -342,6 +342,8 @@ function getCompetitionLabel(match: MatchRecord) {
 
 function getEventPlacementLabel(position?: number | null, tierSlug?: Constants.TierSlug): string {
   if (!position) return '-';
+  const qualifiers = tierSlug && Util.getMajorOpenQualifierAdvancementEnd(tierSlug);
+  if (qualifiers && position <= qualifiers) return formatPlacementRange(1, qualifiers);
   const distribution = tierSlug ? Constants.PrizePool[tierSlug]?.distribution || [] : [];
   const prizeShare = distribution[position - 1];
   if (prizeShare !== undefined) {
@@ -423,7 +425,9 @@ function getStatisticsEventGroup(competition: any) {
   const group = tierSlug ? getCompetitionGroup({ competition } as MatchRecord) : 'COMPETITION';
   const majorStageGroup =
     tierSlug === Constants.TierSlug.MAJOR_CHALLENGERS_STAGE ? 'CHALLENGERS' : 'MAIN_EVENT';
-  const regionalEventGroup = group === 'RMR_EUROPE' ? tierSlug : '';
+  // Each open qualifier is its own event, so its placements must not be ranked together.
+  const regionalEventGroup =
+    group === 'RMR_EUROPE' || group?.startsWith('RMR_QUALIFIERS') ? tierSlug : '';
 
   return [
     majorStage ? 'MAJOR' : group,
