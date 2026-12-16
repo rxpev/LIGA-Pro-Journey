@@ -9,6 +9,7 @@ import { useOutletContext } from 'react-router-dom';
 import { Constants, Eagers, Util } from '@liga/shared';
 import { cx } from '@liga/frontend/lib';
 import { useChangeEffect, useViewState } from '@liga/frontend/hooks/view-history';
+import { getStatisticsEventTitle } from '../stats';
 
 const MVP_MEDAL_SRC = 'resources://competitions/mvp.png';
 
@@ -82,39 +83,14 @@ function getRatingColorClass(rating: number) {
   return 'text-inherit';
 }
 
-function getCompetitionTitle(competition: RouteContextCompetitions['competition']) {
-  const year = competition.season ? 2025 + competition.season : null;
-  const city = Util.getCompetitionHostingLocationCity(competition.location);
+// MVP is awarded for the event as a whole, so name it by its final stage
+function getMvpEventTitle(competition: RouteContextCompetitions['competition']) {
+  const tierSlug = competition.tier.slug as Constants.TierSlug;
 
-  if (Util.isMajorStageTier(competition.tier.slug)) {
-    return [Util.getMajorEventDisplayName(competition.location, competition.organizer), year]
-      .filter(Boolean)
-      .join(' ');
-  }
-
-  if (competition.tier.slug === Constants.TierSlug.BLAST_FINALS) {
-    return ['BLAST Finals', city, year].filter(Boolean).join(' ');
-  }
-
-  if (competition.tier.slug === Constants.TierSlug.IEM_COLOGNE_PLAYOFFS) {
-    return ['IEM Cologne', year].filter(Boolean).join(' ');
-  }
-
-  if (competition.tier.slug === Constants.TierSlug.IEM_KRAKOW_PLAYOFFS) {
-    return ['IEM Krakow', year].filter(Boolean).join(' ');
-  }
-
-  if (competition.tier.slug === Constants.TierSlug.LEAGUE_PRO_PLAYOFFS) {
-    return ['ESL Pro League', city, year].filter(Boolean).join(' ');
-  }
-
-  return [
-    Util.getCompetitionDisplayName(competition.tier.league.name, competition.tier.slug),
-    city,
-    year,
-  ]
-    .filter(Boolean)
-    .join(' ');
+  return getStatisticsEventTitle({
+    ...competition,
+    tier: { ...competition.tier, slug: LINKED_PLAYOFF_TIER_BY_TIER[tierSlug] ?? tierSlug },
+  });
 }
 
 /**
@@ -133,7 +109,7 @@ export default function Statistics(): JSX.Element {
   const [competitionIds, setCompetitionIds] = React.useState<number[]>([competition.id]);
   const [mvpTooltipPosition, setMvpTooltipPosition] = React.useState<TooltipPosition | null>(null);
   const mvpTooltip = React.useMemo(
-    () => `MVP winner at:\n${getCompetitionTitle(competition)}`,
+    () => `MVP winner at:\n${getMvpEventTitle(competition)}`,
     [competition],
   );
   const updateCompetitionIds = React.useCallback((nextIds: number[]) => {
