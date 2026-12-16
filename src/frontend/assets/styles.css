@@ -6421,3 +6421,40 @@ button.inbox-chats-nav:hover {
   border-top: 1px solid color-mix(in srgb, var(--color-base-content) 10%, transparent);
   background: var(--color-base-200);
 }
+
+/*
+ * Short windows (1366x768, or 1080p with Windows scaling at 125%/150%).
+ * A maximized or fullscreen 1920x1080 window is taller than this.
+ */
+@media (max-height: 950px) {
+  /* Scroll the columns instead of squashing the cards inside them. */
+  .team-dashboard-main-column,
+  .team-dashboard-main-column:has(.teamless-dashboard-offers),
+  .team-dashboard-side-column {
+    overflow-y: auto;
+  }
+
+  .team-dashboard-next-match,
+  .team-dashboard-side-column > .team-dashboard-panel {
+    flex-shrink: 0;
+  }
+
+  .team-dashboard-main-column > .team-dashboard-recent-matches,
+  .team-dashboard-side-column > .team-dashboard-panel:last-child {
+    flex: 1 0 auto;
+  }
+
+  /* Tighten the match card so Play is visible without scrolling. */
+  .team-dashboard-match-content {
+    @apply min-h-0 pt-0 pb-18;
+  }
+
+  .team-dashboard-team > img,
+  .team-dashboard-event-logo {
+    @apply mb-2 size-20;
+  }
+
+  .team-dashboard-match-actions {
+    @apply bottom-4;
+  }
+}
