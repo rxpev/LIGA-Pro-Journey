@@ -9,6 +9,7 @@ import { MainTabEntryContext } from '@liga/frontend/hooks/main-tab-refresh';
 import {
   UNSAFE_LocationContext as LocationContext,
   useLocation,
+  useNavigationType,
   useOutlet,
 } from 'react-router-dom';
 
@@ -24,20 +25,9 @@ const MAIN_TAB_PATHS = [
   '/inbox',
 ];
 
-const RELOAD_ON_OPEN_TABS = new Set([
-  MAIN_TAB_PATHS.indexOf('/news'),
-  MAIN_TAB_PATHS.indexOf('/inbox'),
-]);
-
-const CALENDAR_TAB = MAIN_TAB_PATHS.indexOf('/calendar');
-
-// Calendar keeps a separate instance per history entry. A normal open gets a
-// fresh screen; Back/Forward restores the instance stored for that entry.
-const pageIdentity = (tab: number, routeKey: string) =>
-  tab === CALENDAR_TAB ? `calendar:${routeKey}` : String(tab);
-
 type Page = {
   content: React.ReactNode;
+  loadId: number;
   locationContext: React.ContextType<typeof LocationContext>;
   routeKey: string;
   tab: number;
@@ -57,10 +47,14 @@ function getMainTabIndex(path: string) {
 export default function AnimatedOutlet() {
   const outlet = useOutlet();
   const location = useLocation();
+  const navigationType = useNavigationType();
   const locationContext = React.useContext(LocationContext);
   const initialTab = getMainTabIndex(location.pathname);
+  const loadCountRef = React.useRef(0);
+  const routeKeyRef = React.useRef(location.key);
   const initialPage: Page = {
     content: outlet,
+    loadId: 0,
     locationContext,
     routeKey: location.key,
     tab: initialTab,
@@ -68,31 +62,36 @@ export default function AnimatedOutlet() {
   const [pages, setPages] = React.useState<Page[]>([initialPage]);
   const [activeTab, setActiveTab] = React.useState(initialTab);
   const activeTabRef = React.useRef(initialTab);
-  const activeRouteKeyRef = React.useRef(location.key);
-  const [exitingRouteKey, setExitingRouteKey] = React.useState<string | null>(null);
   const [exitingTab, setExitingTab] = React.useState<number | null>(null);
   const [direction, setDirection] = React.useState<'forward' | 'backward' | null>(null);
 
   React.useLayoutEffect(() => {
     const nextTab = getMainTabIndex(location.pathname);
     const currentTab = activeTabRef.current;
-    const currentRouteKey = activeRouteKeyRef.current;
-    activeRouteKeyRef.current = location.key;
-    const nextPage: Page = {
-      content: outlet,
-      locationContext,
-      routeKey: location.key,
-      tab: nextTab,
-    };
+    const isNewEntry = routeKeyRef.current !== location.key;
+    routeKeyRef.current = location.key;
+
+    // Opening a tab always starts it fresh. Back/Forward remounts it too, and the
+    // page then restores what that history entry showed (see `useViewState`).
+    const isFreshOpen =
+      currentTab !== nextTab || Boolean((location.state as { freshTab?: boolean })?.freshTab);
+    const reloadId =
+      isNewEntry && (navigationType === 'POP' || isFreshOpen) ? ++loadCountRef.current : null;
 
     setPages((current) => {
-      const existing = current.find(
-        (page) => pageIdentity(page.tab, page.routeKey) === pageIdentity(nextTab, location.key),
-      );
+      const existing = current.find((page) => page.tab === nextTab);
 
       if (existing?.routeKey === location.key) {
         return current;
       }
+
+      const nextPage: Page = {
+        content: outlet,
+        loadId: reloadId ?? existing?.loadId ?? 0,
+        locationContext,
+        routeKey: location.key,
+        tab: nextTab,
+      };
 
       return existing
         ? current.map((page) => (page === existing ? nextPage : page))
@@ -111,7 +110,6 @@ export default function AnimatedOutlet() {
 
     activeTabRef.current = nextTab;
     setExitingTab(currentTab);
-    setExitingRouteKey(currentRouteKey);
     setActiveTab(nextTab);
     setDirection(nextTab > currentTab ? 'forward' : 'backward');
   }, [location.key, location.pathname]);
@@ -122,26 +120,17 @@ export default function AnimatedOutlet() {
     <section className="route-transition-viewport">
       {pages.map((page) => (
         <div
-          key={pageIdentity(page.tab, page.routeKey)}
-          aria-hidden={
-            page.tab !== activeTab || (page.tab === CALENDAR_TAB && page.routeKey !== location.key)
-          }
+          key={page.tab}
+          aria-hidden={page.tab !== activeTab}
           className={`route-transition-page ${
-            page.tab === exitingTab &&
-            (page.tab !== CALENDAR_TAB || page.routeKey === exitingRouteKey)
+            page.tab === exitingTab
               ? `route-transition-exit ${transitionClass}`
               : page.tab === activeTab && exitingTab !== null
                 ? `route-transition-enter ${transitionClass}`
                 : ''
           }`}
           style={{
-            display:
-              (page.tab === activeTab &&
-                (page.tab !== CALENDAR_TAB || page.routeKey === location.key)) ||
-              (page.tab === exitingTab &&
-                (page.tab !== CALENDAR_TAB || page.routeKey === exitingRouteKey))
-                ? undefined
-                : 'none',
+            display: page.tab === activeTab || page.tab === exitingTab ? undefined : 'none',
           }}
           onAnimationEnd={(event) => {
             if (
@@ -154,10 +143,7 @@ export default function AnimatedOutlet() {
             }
           }}
         >
-          <LocationContext.Provider
-            key={RELOAD_ON_OPEN_TABS.has(page.tab) ? page.routeKey : undefined}
-            value={page.locationContext}
-          >
+          <LocationContext.Provider key={page.loadId} value={page.locationContext}>
             <MainTabEntryContext.Provider value={page.routeKey}>
               {page.content}
             </MainTabEntryContext.Provider>

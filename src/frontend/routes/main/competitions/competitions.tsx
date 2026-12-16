@@ -12,7 +12,7 @@ import { cx } from '@liga/frontend/lib';
 import { AppStateContext } from '@liga/frontend/redux';
 import { useTranslation } from '@liga/frontend/hooks';
 import CompetitionLocationTag from './competition-location-tag';
-import { usePushView, useViewState } from '@liga/frontend/hooks/view-history';
+import { useViewState } from '@liga/frontend/hooks/view-history';
 
 /** @enum */
 enum TabIdentifier {
@@ -592,7 +592,6 @@ export default function () {
     'competitions.initializedQueryCompetition',
     false,
   );
-  const pushView = usePushView();
   const canViewStatistics = Boolean(state.profile?.simulateNpcMatchStats);
   const hasCompetitionStarted = Boolean(
     competition &&
@@ -1483,16 +1482,6 @@ export default function () {
 
   const loadTier = React.useCallback(
     async (tierId: number) => {
-      // Picking another tournament is a step the back button can undo. The effect
-      // below loads it once the new history entry applies the selection.
-      if (tierId !== selectedTierId) {
-        pushView({
-          'competitions.selectedTierId': tierId,
-          'competitions.preserveTournamentOnSeasonChange': false,
-        });
-        return;
-      }
-
       setPreserveTournamentOnSeasonChange(false);
       setSelectedTierId(tierId);
 
@@ -1503,7 +1492,7 @@ export default function () {
       const nextCompetition = await loadCompetition(selectedFederationId, selectedSeasonId, tierId);
       setCompetition(nextCompetition);
     },
-    [loadCompetition, pushView, selectedFederationId, selectedSeasonId, selectedTierId],
+    [loadCompetition, selectedFederationId, selectedSeasonId],
   );
   React.useEffect(() => {
     if (selectedFederationId <= 0 || selectedSeasonId <= 0 || selectedTierId <= 0) {
