@@ -67,6 +67,16 @@ const NUM_UPCOMING = 6 + 1; // adds an extra for "next match"
 /** @constant */
 const NUM_PREVIOUS = 5;
 
+/**
+ * A series with a finished map resumes from the postgame screen, which shows the
+ * map scores and has its own play button. Everything else opens the pregame.
+ */
+function getPlayModalTarget(match: { games: Array<{ status: number }> }) {
+  return match.games.some((game) => game.status === Constants.MatchStatus.COMPLETED)
+    ? '/postgame'
+    : '/pregame';
+}
+
 // history entries whose pregame request has already been acted on
 const handledPregameRequests = new Set<string>();
 
@@ -795,7 +805,7 @@ export default function () {
 
     audioClick();
     api.window.send<ModalRequest>(Constants.WindowIdentifier.Modal, {
-      target: '/pregame',
+      target: getPlayModalTarget(spotlight),
       payload: spotlight.id,
     });
   }, [location.key, requestedPregameMatchId, spotlight?.id, activeFaceitMatchChecked]);
@@ -1137,7 +1147,7 @@ export default function () {
 
                           audioClick();
                           api.window.send<ModalRequest>(Constants.WindowIdentifier.Modal, {
-                            target: '/pregame',
+                            target: getPlayModalTarget(spotlight),
                             payload: spotlight.id,
                           });
                         };
@@ -2233,7 +2243,7 @@ export default function () {
 
                             audioClick();
                             api.window.send<ModalRequest>(Constants.WindowIdentifier.Modal, {
-                              target: '/pregame',
+                              target: getPlayModalTarget(spotlight),
                               payload: spotlight.id,
                             });
                           }}
