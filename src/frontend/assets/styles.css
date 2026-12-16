@@ -3710,6 +3710,14 @@ button.inbox-chats-nav:hover {
     @apply size-full object-cover;
   }
 
+  .calendar-my-match-map figure.calendar-my-match-map-series {
+    @apply h-14;
+  }
+
+  .calendar-my-match-map figure.calendar-my-match-map-series + figure {
+    @apply border-base-content/10 border-t;
+  }
+
   .calendar-my-match-map figcaption {
     @apply bg-base-300/85 absolute inset-x-0 bottom-0 flex items-center justify-between gap-2 px-2 py-1 text-[0.65rem];
   }

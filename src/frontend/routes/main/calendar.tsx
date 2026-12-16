@@ -101,8 +101,10 @@ const CalendarMatchEager = {
     },
     date: true,
     games: {
+      orderBy: { num: 'asc' },
       select: {
         map: true,
+        status: true,
         teams: { select: { score: true, teamId: true } },
       },
     },
@@ -2713,13 +2715,13 @@ export default function () {
                           },
                         );
                         const details = matchDetailsById.get(match.id);
-                        const mapGame = match.games[0];
-                        const homeMapScore = mapGame?.teams.find(
-                          (team) => team.teamId === home?.teamId,
-                        )?.score;
-                        const awayMapScore = mapGame?.teams.find(
-                          (team) => team.teamId === away?.teamId,
-                        )?.score;
+                        // a series that ends early leaves its last maps unplayed
+                        const playedGames = match.games.filter(
+                          (matchGame) => matchGame.status === Constants.MatchStatus.COMPLETED,
+                        );
+                        const resultGames = playedGames.length
+                          ? playedGames
+                          : match.games.slice(0, 1);
                         const decidedMaps = vetoMapsByMatchId[match.id]?.length
                           ? vetoMapsByMatchId[match.id]
                           : match.status === Constants.MatchStatus.PLAYING
@@ -2796,16 +2798,32 @@ export default function () {
                             <section className="calendar-my-match-summary">
                               <article className="calendar-my-match-map">
                                 <p>Maps</p>
-                                {match.status === Constants.MatchStatus.COMPLETED && !!mapGame ? (
-                                  <figure>
-                                    <Image src={Util.convertMapPool(mapGame.map, game, true)} />
-                                    <figcaption>
-                                      <strong>{Util.convertMapPool(mapGame.map, game)}</strong>
-                                      <span>
-                                        {homeMapScore ?? '-'}:{awayMapScore ?? '-'}
-                                      </span>
-                                    </figcaption>
-                                  </figure>
+                                {match.status === Constants.MatchStatus.COMPLETED &&
+                                !!resultGames.length ? (
+                                  resultGames.map((resultGame, index) => (
+                                    <figure
+                                      key={`${index}__${resultGame.map}`}
+                                      className={cx(
+                                        resultGames.length > 1 && 'calendar-my-match-map-series',
+                                      )}
+                                    >
+                                      <Image
+                                        src={Util.convertMapPool(resultGame.map, game, true)}
+                                      />
+                                      <figcaption>
+                                        <strong>{Util.convertMapPool(resultGame.map, game)}</strong>
+                                        <span>
+                                          {resultGame.teams.find(
+                                            (team) => team.teamId === home?.teamId,
+                                          )?.score ?? '-'}
+                                          :
+                                          {resultGame.teams.find(
+                                            (team) => team.teamId === away?.teamId,
+                                          )?.score ?? '-'}
+                                        </span>
+                                      </figcaption>
+                                    </figure>
+                                  ))
                                 ) : decidedMaps.length ? (
                                   <figure className="flex">
                                     {decidedMaps.map((map, index) => (
