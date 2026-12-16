@@ -1692,21 +1692,7 @@ export default function () {
 
       return rank;
     };
-    const groupByTeamId = new Map(
-      competition.competitors.map((competitor) => [competitor.teamId, competitor.group]),
-    );
-    const groupCount = new Set(
-      competition.competitors.map((competitor) => competitor.group).filter(Boolean),
-    ).size;
-
     return [...baseParticipants].sort((a, b) => {
-      if (groupCount > 1) {
-        const groupDifference =
-          (groupByTeamId.get(a.id) || Number.POSITIVE_INFINITY) -
-          (groupByTeamId.get(b.id) || Number.POSITIVE_INFINITY);
-        if (groupDifference) return groupDifference;
-      }
-
       const aRank = getRankKey(a.id);
       const bRank = getRankKey(b.id);
 
@@ -1717,7 +1703,7 @@ export default function () {
       // Stable fallback ordering.
       return a.name.localeCompare(b.name);
     });
-  }, [baseParticipants, competition.competitors, worldRankingByTeamId]);
+  }, [baseParticipants, worldRankingByTeamId]);
   const participantGroupByTeamId = React.useMemo(
     () =>
       new Map(competition.competitors.map((competitor) => [competitor.teamId, competitor.group])),
@@ -1919,14 +1905,7 @@ export default function () {
   return (
     <section className="border-base-content/10 bg-base-200/45 mt-4 rounded-lg border p-4 shadow-lg">
       <header className="mb-4 flex items-center justify-between gap-4">
-        <div>
-          <h2 className="text-xl font-black">Participants</h2>
-          {participantGroupCount > 1 && (
-            <p className="text-base-content/60 mt-1 text-xs">
-              {participantGroupCount} world-ranking seeded groups
-            </p>
-          )}
-        </div>
+        <h2 className="text-xl font-black">Participants</h2>
         <button
           type="button"
           className="btn btn-ghost btn-sm border-base-content/10 bg-base-100/60 rounded border text-xs font-semibold shadow-none"
