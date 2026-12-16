@@ -686,17 +686,15 @@ export default function () {
           })}
         </section>
       )}
-      <footer className="match-action-bar">
-        <button
-          type="button"
-          data-interaction-sound="back"
-          className="btn btn-primary team-dashboard-play-button"
-          disabled={!vetoSequenceComplete || working}
-          onClick={completeVeto}
-        >
-          Done
-        </button>
-      </footer>
+      <button
+        type="button"
+        data-interaction-sound="back"
+        className="btn btn-xl btn-block btn-secondary rounded-none active:translate-0!"
+        disabled={!vetoSequenceComplete || working}
+        onClick={completeVeto}
+      >
+        Done
+      </button>
     </main>
   );
 }

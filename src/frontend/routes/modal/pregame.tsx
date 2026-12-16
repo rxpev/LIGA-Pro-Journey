@@ -813,33 +813,31 @@ export default function () {
           </article>
         </section>
       )}
-      <footer className="match-action-bar">
-        {seriesStarted || mapListDecided ? (
-          <button
-            type="button"
-            data-interaction-sound="none"
-            className="btn btn-primary team-dashboard-play-button"
-            disabled={working}
-            onClick={onPlay}
-          >
-            {t('main.dashboard.play')}
-          </button>
-        ) : (
-          <button
-            type="button"
-            className="btn btn-primary team-dashboard-play-button"
-            disabled={working}
-            onClick={() =>
-              api.window.send<ModalRequest>(Constants.WindowIdentifier.Modal, {
-                target: '/play',
-                payload: match.id,
-              })
-            }
-          >
-            Start Veto
-          </button>
-        )}
-      </footer>
+      {seriesStarted || mapListDecided ? (
+        <button
+          type="button"
+          data-interaction-sound="none"
+          className="btn btn-xl btn-block btn-primary mt-auto shrink-0 rounded-none active:translate-0!"
+          disabled={working}
+          onClick={onPlay}
+        >
+          {t('main.dashboard.play')}
+        </button>
+      ) : (
+        <button
+          type="button"
+          className="btn btn-xl btn-block btn-primary mt-auto shrink-0 rounded-none active:translate-0!"
+          disabled={working}
+          onClick={() =>
+            api.window.send<ModalRequest>(Constants.WindowIdentifier.Modal, {
+              target: '/play',
+              payload: match.id,
+            })
+          }
+        >
+          Start Veto
+        </button>
+      )}
     </main>
   );
 }
