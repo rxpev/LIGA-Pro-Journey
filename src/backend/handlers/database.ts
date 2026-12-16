@@ -506,10 +506,13 @@ export default function registerDatabaseHandlers() {
     return prisma.team.getWorldRankingHistory(id);
   });
 
-  ipcMain.handle(Constants.IPCRoute.TEAM_COMPETITION_RANKINGS, async (_, competitionId: number) => {
-    const prisma = await DatabaseClient.connect();
-    return prisma.team.getCompetitionWorldRankings(competitionId);
-  });
+  ipcMain.handle(
+    Constants.IPCRoute.TEAM_COMPETITION_RANKINGS,
+    async (_, competitionId: number, teamIds?: number[]) => {
+      const prisma = await DatabaseClient.connect();
+      return prisma.team.getCompetitionWorldRankings(competitionId, teamIds);
+    },
+  );
 
   ipcMain.handle(Constants.IPCRoute.TEAM_TRANSFERS, async (_, id: number) => {
     const prisma = await DatabaseClient.connect();

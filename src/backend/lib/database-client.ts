@@ -161,10 +161,11 @@ export default class DatabaseClient {
           },
           /**
            * Resolve all participant ranks from the latest snapshot on or before
-           * an event's opening date. Old saves without a snapshot fall back to
+           * an event's opening date. `extraTeamIds` covers teams that are not
+           * registered yet, such as qualified teams before an event starts. Old saves without a snapshot fall back to
            * the live table until their first month-end snapshot is created.
            */
-          async getCompetitionWorldRankings(competitionId: number) {
+          async getCompetitionWorldRankings(competitionId: number, extraTeamIds: number[] = []) {
             const competition = await prisma.competition.findUnique({
               where: { id: competitionId },
               include: {
@@ -186,9 +187,14 @@ export default class DatabaseClient {
                   select: { date: true },
                 })
               )?.date;
-            const teamIds = competition.competitors.flatMap((item) =>
-              item.teamId == null ? [] : [item.teamId],
-            );
+            const teamIds = [
+              ...new Set([
+                ...competition.competitors.flatMap((item) =>
+                  item.teamId == null ? [] : [item.teamId],
+                ),
+                ...extraTeamIds,
+              ]),
+            ];
             if (!teamIds.length) return {};
 
             const snapshotDate = eventDate

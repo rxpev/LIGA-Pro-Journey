@@ -14,6 +14,7 @@ type Competition = RouteContextCompetitions['competition'];
 type ParticipantSlot = {
   source: string;
   team?: Competition['competitors'][number]['team'];
+  group?: number;
 };
 
 const FEDERATION_LABELS: Partial<Record<Constants.FederationSlug, string>> = {
@@ -1280,9 +1281,6 @@ export default function () {
   const [worldRankingByTeamId, setWorldRankingByTeamId] = React.useState<Record<number, number>>(
     {},
   );
-  const [worldRankingLoadingByTeamId, setWorldRankingLoadingByTeamId] = React.useState<
-    Record<number, boolean>
-  >({});
   const [seasonCompetitions, setSeasonCompetitions] = React.useState<Competition[]>([]);
 
   /**
@@ -1294,7 +1292,6 @@ export default function () {
     setStartersByTeamId({});
     setLoadingByTeamId({});
     setWorldRankingByTeamId({});
-    setWorldRankingLoadingByTeamId({});
     setSeasonCompetitions([]);
     setHoveredTeamId(null);
   }, [competition.id]);
@@ -1321,16 +1318,6 @@ export default function () {
       isCurrent = false;
     };
   }, [competition.id, competition.season]);
-
-  React.useEffect(() => {
-    let isCurrent = true;
-    api.team.competitionWorldRankings(competition.id).then((rankings) => {
-      if (isCurrent) setWorldRankingByTeamId(rankings);
-    });
-    return () => {
-      isCurrent = false;
-    };
-  }, [competition.id]);
 
   const baseParticipants = React.useMemo(() => {
     const teamMap = new Map<number, (typeof competition.competitors)[number]['team']>();
@@ -1565,22 +1552,6 @@ export default function () {
     [startersByTeamId, loadingByTeamId, competition.id],
   );
 
-  const fetchWorldRanking = React.useCallback(
-    (teamId: number) => {
-      if (worldRankingByTeamId[teamId] != null || worldRankingLoadingByTeamId[teamId]) {
-        return;
-      }
-
-      setWorldRankingLoadingByTeamId((prev) => ({ ...prev, [teamId]: true }));
-
-      api.team
-        .competitionWorldRankings(competition.id)
-        .then((rankings) => setWorldRankingByTeamId((prev) => ({ ...prev, ...rankings })))
-        .finally(() => setWorldRankingLoadingByTeamId((prev) => ({ ...prev, [teamId]: false })));
-    },
-    [competition.id, worldRankingByTeamId, worldRankingLoadingByTeamId],
-  );
-
   /**
    * When lineups are visible, eager-load all starters to prevent “pop-in” while browsing.
    */
@@ -1591,10 +1562,22 @@ export default function () {
 
   /**
    * Eager-load world ranking for all teams so the grid can be ordered by ranking.
+   * Team ids are passed along because nobody is registered before an event starts.
    */
   React.useEffect(() => {
-    rankingParticipants.forEach((team) => fetchWorldRanking(team.id));
-  }, [fetchWorldRanking, rankingParticipants]);
+    let isCurrent = true;
+    api.team
+      .competitionWorldRankings(
+        competition.id,
+        rankingParticipants.map((team) => team.id),
+      )
+      .then((rankings) => {
+        if (isCurrent) setWorldRankingByTeamId(rankings);
+      });
+    return () => {
+      isCurrent = false;
+    };
+  }, [competition.id, rankingParticipants]);
 
   const onToggleLineups = React.useCallback(() => {
     setIsLineupsVisible((prev) => !prev);
@@ -1614,72 +1597,130 @@ export default function () {
       }),
     [worldRankingByTeamId],
   );
-  const renderPreConfirmedMajorCard = React.useCallback(
-    ({ source, team }: ParticipantSlot, index: number) => {
-      const isLoading = team ? loadingByTeamId[team.id] === true : false;
-      const starters = team ? startersByTeamId[team.id] || [] : [];
-      const ranking = team ? worldRankingByTeamId[team.id] : undefined;
-      const isExpanded = Boolean(team && isLineupsVisible);
+  const renderTeamCard = (
+    team: NonNullable<ParticipantSlot['team']>,
+    source: string,
+    group?: number,
+  ) => {
+    const isExpanded = isLineupsVisible || hoveredTeamId === team.id;
+    const isLoading = loadingByTeamId[team.id] === true;
+    const starters = startersByTeamId[team.id] || [];
+    const ranking = worldRankingByTeamId[team.id];
 
-      return (
-        <article
-          key={`${source}:${team?.id || 'tbd'}:${index}`}
-          className="bg-base-200/40 relative flex flex-col rounded-2xl p-4"
-        >
-          {!isExpanded && ranking != null && (
-            <span className="badge badge-sm border-base-content/10 bg-base-300/70 absolute top-3 left-3">
-              #{ranking}
-            </span>
+    return (
+      <Link
+        key={team.id}
+        to={`/teams?teamId=${team.id}`}
+        data-interaction-hover-sound="none"
+        className={cx(
+          'card relative flex flex-col rounded-2xl p-4 shadow-sm transition-colors',
+          'bg-base-200/40 hover:bg-base-200/70',
+        )}
+        onMouseEnter={() => {
+          setHoveredTeamId(team.id);
+
+          // When lineups are not globally shown, we prefetch on hover for responsiveness.
+          if (!isLineupsVisible) {
+            fetchStarters(team.id);
+          }
+        }}
+        onMouseLeave={() => setHoveredTeamId(null)}
+      >
+        {!isExpanded && ranking != null && (
+          <span
+            className="badge badge-sm border-base-content/10 bg-base-300/70 absolute top-3 left-3"
+            title="World ranking at event start"
+          >
+            #{ranking}
+          </span>
+        )}
+        {!isExpanded && group > 0 && (
+          <span className="badge badge-sm border-base-content/10 bg-base-300/70 absolute top-3 right-3">
+            Group {Util.toAlpha(String(group))}
+          </span>
+        )}
+
+        <div className={cx('flex w-full items-center justify-center', CARD_SLOT_HEIGHT_CLASS)}>
+          {!isExpanded && (
+            <figure className="flex h-16 w-16 items-center justify-center">
+              <img
+                alt={`${team.name} logo`}
+                src={team.blazon}
+                className="max-h-16 max-w-16 object-contain"
+              />
+            </figure>
           )}
-          <div className={cx('flex w-full items-center justify-center', CARD_SLOT_HEIGHT_CLASS)}>
-            {isExpanded ? (
-              <div className="flex h-full w-full flex-col justify-center overflow-hidden">
-                <div className="flex items-center justify-between">
-                  <p className="text-base-content/60 text-[10px] font-semibold tracking-wide uppercase">
-                    Starters
-                  </p>
-                  <img alt="" src={team.blazon} className="h-5 w-5 opacity-70" aria-hidden="true" />
-                </div>
-                {isLoading ? (
-                  <p className="text-base-content/60 mt-2 text-sm leading-tight">Loading…</p>
-                ) : (
-                  <ul className="mt-2 space-y-1 text-sm leading-tight">
-                    {starters.slice(0, STARTERS_PREVIEW_LIMIT).map((player) => (
-                      <li key={player.id} className="flex items-center gap-2">
-                        <span className={`fp ${player.country.code.toLowerCase()}`} />
-                        <span className="truncate">{player.name}</span>
-                      </li>
-                    ))}
-                    {!starters.length && (
-                      <li className="text-base-content/60">No starters listed.</li>
-                    )}
-                  </ul>
-                )}
+
+          {isExpanded && (
+            <div className="flex h-full w-full flex-col justify-center overflow-hidden">
+              <div className="flex items-center justify-between">
+                <p className="text-base-content/60 text-[10px] font-semibold tracking-wide uppercase">
+                  Starters
+                </p>
+                <img alt="" src={team.blazon} className="h-5 w-5 opacity-70" aria-hidden="true" />
               </div>
-            ) : (
-              <figure className="flex h-16 w-16 items-center justify-center">
-                <img
-                  src={team?.blazon || swissTeamPlaceholder}
-                  alt={team ? `${team.name} logo` : 'TBD'}
-                  className="max-h-16 max-w-16 object-contain"
-                />
-              </figure>
-            )}
-          </div>
-          <strong className="mt-3 text-center">{team?.name || 'TBD'}</strong>
-          <p className="text-base-content/60 mt-2 min-h-8 text-center text-xs leading-4">
-            {source}
-          </p>
-          {isExpanded && ranking != null && (
-            <span className="badge badge-sm border-base-content/10 bg-base-300/70 absolute bottom-3 left-3">
-              #{ranking}
-            </span>
+
+              {isLoading && (
+                <p className="text-base-content/60 mt-2 text-sm leading-tight">Loading…</p>
+              )}
+
+              {!isLoading && (
+                <ul className="mt-2 space-y-1 text-sm leading-tight">
+                  {starters.slice(0, STARTERS_PREVIEW_LIMIT).map((player) => (
+                    <li key={player.id} className="flex items-center gap-2">
+                      <span className={`fp ${player.country.code.toLowerCase()}`} />
+                      <span className="truncate">{player.name}</span>
+                    </li>
+                  ))}
+                  {!starters.length && (
+                    <li className="text-base-content/60">No starters listed.</li>
+                  )}
+                </ul>
+              )}
+            </div>
           )}
-        </article>
-      );
-    },
-    [isLineupsVisible, loadingByTeamId, startersByTeamId, worldRankingByTeamId],
-  );
+        </div>
+
+        <div className="mt-3 flex items-center justify-center">
+          <span className="link link-hover block truncate text-center font-semibold">
+            {team.name}
+          </span>
+        </div>
+
+        <p className="text-base-content/60 mt-2 min-h-8 text-center text-xs leading-4">{source}</p>
+
+        {isExpanded && ranking != null && (
+          <span
+            className="badge badge-sm border-base-content/10 bg-base-300/70 absolute bottom-3 left-3"
+            title="World ranking at event start"
+          >
+            #{ranking}
+          </span>
+        )}
+      </Link>
+    );
+  };
+  const renderPreConfirmedMajorCard = ({ source, team, group }: ParticipantSlot, index: number) =>
+    team ? (
+      renderTeamCard(team, source, group)
+    ) : (
+      <article
+        key={`${source}:tbd:${index}`}
+        className="bg-base-200/40 relative flex flex-col rounded-2xl p-4"
+      >
+        <div className={cx('flex w-full items-center justify-center', CARD_SLOT_HEIGHT_CLASS)}>
+          <figure className="flex h-16 w-16 items-center justify-center">
+            <img
+              src={swissTeamPlaceholder}
+              alt="TBD"
+              className="max-h-16 max-w-16 object-contain"
+            />
+          </figure>
+        </div>
+        <strong className="mt-3 text-center">TBD</strong>
+        <p className="text-base-content/60 mt-2 min-h-8 text-center text-xs leading-4">{source}</p>
+      </article>
+    );
 
   const participants = React.useMemo(() => {
     const getRankKey = (teamId: number) => {
@@ -1902,6 +1943,21 @@ export default function () {
     );
   }
 
+  const registeredSlots: ParticipantSlot[] = participants.map((team) => ({
+    source: getQualificationSourceLabel(competition, seasonCompetitions, team.id),
+    team,
+    group: participantGroupCount > 1 ? participantGroupByTeamId.get(team.id) : undefined,
+  }));
+  const registeredTeamIds = new Set(participants.map((team) => team.id));
+  const gridSlots = isPreTournamentEpl
+    ? sortPreConfirmedMajorSlots([
+        ...registeredSlots,
+        ...eplQualifierParticipantSlots.filter(
+          (slot) => !slot.team || !registeredTeamIds.has(slot.team.id),
+        ),
+      ])
+    : registeredSlots;
+
   return (
     <section className="border-base-content/10 bg-base-200/45 mt-4 rounded-lg border p-4 shadow-lg">
       <header className="mb-4 flex items-center justify-between gap-4">
@@ -1916,130 +1972,7 @@ export default function () {
       </header>
 
       <div className="grid grid-cols-2 gap-4 xl:grid-cols-4">
-        {participants.map((team) => {
-          const isExpanded = isLineupsVisible || hoveredTeamId === team.id;
-          const isLoading = loadingByTeamId[team.id] === true;
-          const starters = startersByTeamId[team.id] || [];
-
-          const ranking = worldRankingByTeamId[team.id];
-          const rankingLoading = worldRankingLoadingByTeamId[team.id] === true;
-          const participantGroup = participantGroupByTeamId.get(team.id);
-          const qualificationSource = getQualificationSourceLabel(
-            competition,
-            seasonCompetitions,
-            team.id,
-          );
-
-          const showTopLeftRanking = !isExpanded;
-          const showBottomLeftRanking = isExpanded;
-
-          return (
-            <Link
-              key={team.id}
-              to={`/teams?teamId=${team.id}`}
-              data-interaction-hover-sound="none"
-              className={cx(
-                'card relative flex flex-col rounded-2xl p-4 shadow-sm transition-colors',
-                'bg-base-200/40 hover:bg-base-200/70',
-              )}
-              onMouseEnter={() => {
-                setHoveredTeamId(team.id);
-
-                // When lineups are not globally shown, we prefetch on hover for responsiveness.
-                if (!isLineupsVisible) {
-                  fetchStarters(team.id);
-                }
-
-                // If a ranking hasn't been loaded yet (rare), fetch it on-demand.
-                fetchWorldRanking(team.id);
-              }}
-              onMouseLeave={() => setHoveredTeamId(null)}
-            >
-              {showTopLeftRanking && (rankingLoading || ranking != null) && (
-                <span
-                  className="badge badge-sm border-base-content/10 bg-base-300/70 absolute top-3 left-3"
-                  title="World ranking at event start"
-                >
-                  {rankingLoading ? '…' : `#${ranking}`}
-                </span>
-              )}
-              {!isExpanded && participantGroupCount > 1 && participantGroup > 0 && (
-                <span className="badge badge-sm border-base-content/10 bg-base-300/70 absolute top-3 right-3">
-                  Group {Util.toAlpha(String(participantGroup))}
-                </span>
-              )}
-
-              <div
-                className={cx('flex w-full items-center justify-center', CARD_SLOT_HEIGHT_CLASS)}
-              >
-                {!isExpanded && (
-                  <figure className="flex h-16 w-16 items-center justify-center">
-                    <img
-                      alt={`${team.name} logo`}
-                      src={team.blazon}
-                      className="max-h-16 max-w-16 object-contain"
-                    />
-                  </figure>
-                )}
-
-                {isExpanded && (
-                  <div className="flex h-full w-full flex-col justify-center overflow-hidden">
-                    <div className="flex items-center justify-between">
-                      <p className="text-base-content/60 text-[10px] font-semibold tracking-wide uppercase">
-                        Starters
-                      </p>
-                      <img
-                        alt=""
-                        src={team.blazon}
-                        className="h-5 w-5 opacity-70"
-                        aria-hidden="true"
-                      />
-                    </div>
-
-                    {isLoading && (
-                      <p className="text-base-content/60 mt-2 text-sm leading-tight">Loading…</p>
-                    )}
-
-                    {!isLoading && (
-                      <ul className="mt-2 space-y-1 text-sm leading-tight">
-                        {starters.slice(0, STARTERS_PREVIEW_LIMIT).map((player) => (
-                          <li key={player.id} className="flex items-center gap-2">
-                            <span className={`fp ${player.country.code.toLowerCase()}`} />
-                            <span className="truncate">{player.name}</span>
-                          </li>
-                        ))}
-                        {!starters.length && (
-                          <li className="text-base-content/60">No starters listed.</li>
-                        )}
-                      </ul>
-                    )}
-                  </div>
-                )}
-              </div>
-
-              <div className="mt-3 flex items-center justify-center">
-                <span className="link link-hover block truncate text-center font-semibold">
-                  {team.name}
-                </span>
-              </div>
-
-              <p className="text-base-content/60 mt-2 min-h-8 text-center text-xs leading-4">
-                {qualificationSource}
-              </p>
-
-              {showBottomLeftRanking && (rankingLoading || ranking != null) && (
-                <span
-                  className="badge badge-sm border-base-content/10 bg-base-300/70 absolute bottom-3 left-3"
-                  title="World ranking at event start"
-                >
-                  {rankingLoading ? '…' : `#${ranking}`}
-                </span>
-              )}
-            </Link>
-          );
-        })}
-        {isPreTournamentEpl &&
-          sortPreConfirmedMajorSlots(eplQualifierParticipantSlots).map(renderPreConfirmedMajorCard)}
+        {gridSlots.map(renderPreConfirmedMajorCard)}
       </div>
     </section>
   );

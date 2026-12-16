@@ -752,10 +752,12 @@ export default {
       ipcRenderer.invoke(Constants.IPCRoute.TEAM_RANKING_HISTORY, id) as Promise<
         Array<{ date: Date; rank: number }>
       >,
-    competitionWorldRankings: (competitionId: number) =>
-      ipcRenderer.invoke(Constants.IPCRoute.TEAM_COMPETITION_RANKINGS, competitionId) as Promise<
-        Record<number, number>
-      >,
+    competitionWorldRankings: (competitionId: number, teamIds?: number[]) =>
+      ipcRenderer.invoke(
+        Constants.IPCRoute.TEAM_COMPETITION_RANKINGS,
+        competitionId,
+        teamIds,
+      ) as Promise<Record<number, number>>,
     transfers: <T = typeof Eagers.transfer>(id: number) =>
       ipcRenderer.invoke(Constants.IPCRoute.TEAM_TRANSFERS, id) as Promise<
         Array<Prisma.TransferGetPayload<T>>
