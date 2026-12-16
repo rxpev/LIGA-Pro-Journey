@@ -2224,12 +2224,14 @@ export default function LeagueStatsConcept(): JSX.Element {
           count: item.maps,
           mapsPlayed: playedMaps,
           teamBlazon: ownTeam?.team.blazon || 'resources://blazonry/noteam.svg',
+          // ESL Challenger's thumbnail is dashboard news artwork, so use its logo here
           eventThumbnail:
-            Util.getCompetitionThumbnail({
-              federationSlug: competition?.federation?.slug,
-              organizer: competition?.organizer,
-              tierSlug: competition?.tier?.slug,
-            }) ||
+            (!competition?.tier?.slug?.includes('esl-challenger') &&
+              Util.getCompetitionThumbnail({
+                federationSlug: competition?.federation?.slug,
+                organizer: competition?.organizer,
+                tierSlug: competition?.tier?.slug,
+              })) ||
             Util.getCompetitionLogo(competition?.tier?.slug, competition?.federation?.slug, {
               location: competition?.location,
               organizer: competition?.organizer,

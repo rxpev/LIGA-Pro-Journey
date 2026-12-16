@@ -175,11 +175,13 @@ function getEventKey(competition: TeamCompetition) {
 
 function getEventLogo(competition: TeamCompetition) {
   return (
-    Util.getCompetitionThumbnail({
-      federationSlug: competition.federation.slug,
-      organizer: competition.organizer,
-      tierSlug: competition.tier.slug,
-    }) ||
+    // ESL Challenger's thumbnail is dashboard news artwork, so use its logo here
+    (!competition.tier.slug.includes('esl-challenger') &&
+      Util.getCompetitionThumbnail({
+        federationSlug: competition.federation.slug,
+        organizer: competition.organizer,
+        tierSlug: competition.tier.slug,
+      })) ||
     Util.getCompetitionLogo(competition.tier.slug, competition.federation.slug, {
       location: competition.location,
       organizer: competition.organizer,
