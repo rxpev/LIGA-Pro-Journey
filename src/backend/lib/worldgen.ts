@@ -27,6 +27,7 @@ import {
   addMonths,
   addWeeks,
   addYears,
+  differenceInCalendarDays,
   differenceInDays,
   endOfDay,
   format,
@@ -17371,7 +17372,11 @@ export async function onPlayerContractExpire(entry: Calendar) {
 
   const oldTeamId = player.teamId;
   const today = profile.date;
-  if (oldTeamId == null || (player.contractEnd && player.contractEnd > today)) return;
+  // Expiry events run by local calendar day, so hour offsets on the same day
+  // must not make an otherwise-due contract look like it is still active.
+  const contractEndsAfterToday =
+    player.contractEnd != null && differenceInCalendarDays(player.contractEnd, today) > 0;
+  if (oldTeamId == null || contractEndsAfterToday) return;
   const activeTrialTeamId =
     profile.trialTeamId != null && profile.trialTeamId !== oldTeamId
       ? profile.trialTeamId
