@@ -1164,9 +1164,7 @@ export default function () {
                             {spotlight.status === Constants.MatchStatus.PLAYING && (
                               <span className="team-dashboard-live">
                                 <i /> Live ·{' '}
-                                {spotlight.competitors
-                                  .map((competitor) => competitor.score)
-                                  .join(' – ')}
+                                {[own.score, opponent.score].join(' – ')}
                               </span>
                             )}
 
@@ -2094,9 +2092,7 @@ export default function () {
                           <strong>Live&nbsp;</strong>
                           <em>
                             (
-                            {spotlight.competitors
-                              .map((competitor) => competitor.score)
-                              .join(' - ')}
+                            {[home.score, away.score].join(' - ')}
                             )
                           </em>
                         </span>
