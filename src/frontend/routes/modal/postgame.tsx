@@ -1436,15 +1436,18 @@ export default function (props: { embedded?: boolean; matchId?: number } = {}) {
       />
       <section className="h-0 flex-grow" />
       {match.status !== Constants.MatchStatus.COMPLETED && (
-        <button
-          className="btn btn-xl btn-block btn-secondary rounded-none active:translate-0!"
-          onClick={() => {
-            api.window.send(Constants.WindowIdentifier.Main, match.id, null);
-            api.window.close(Constants.WindowIdentifier.Modal);
-          }}
-        >
-          {t('main.dashboard.play')}
-        </button>
+        <footer className="match-action-bar">
+          <button
+            type="button"
+            className="btn btn-primary team-dashboard-play-button"
+            onClick={() => {
+              api.window.send(Constants.WindowIdentifier.Main, match.id, null);
+              api.window.close(Constants.WindowIdentifier.Modal);
+            }}
+          >
+            {t('main.dashboard.play')}
+          </button>
+        </footer>
       )}
     </Root>
   );
