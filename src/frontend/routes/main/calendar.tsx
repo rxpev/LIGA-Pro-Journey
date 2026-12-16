@@ -2091,6 +2091,61 @@ export default function () {
     () => new Map(matchDetails.map((match) => [match.id, match])),
     [matchDetails],
   );
+
+  // the veto is saved before a match is completed, so read it the same way the
+  // dashboard does. poll because it can happen while this view is open.
+  const [vetoMapsByMatchId, setVetoMapsByMatchId] = React.useState<Record<number, string[]>>({});
+
+  React.useEffect(() => {
+    const pendingFixtures = selectedFixtures.filter(
+      (match) => match.status !== Constants.MatchStatus.COMPLETED,
+    );
+
+    if (mode !== 'mine' || !pendingFixtures.length) {
+      return;
+    }
+
+    let isCurrent = true;
+    let refreshInterval: ReturnType<typeof setInterval> | undefined;
+    const refreshVetoes = () => {
+      Promise.all(
+        pendingFixtures.map(async (match) => {
+          const vetoes = await api.match.findVetoList(match.id);
+          const maps = vetoes
+            .filter((entry) =>
+              [Constants.MapVetoAction.PICK, Constants.MapVetoAction.DECIDER].includes(
+                entry.type as Constants.MapVetoAction,
+              ),
+            )
+            .map((entry) => entry.map);
+
+          // a series is only decided once every one of its maps is known
+          return [
+            match.id,
+            maps.length >= match.games.length ? maps.slice(0, match.games.length) : [],
+          ] as const;
+        }),
+      ).then((entries) => {
+        if (!isCurrent) return;
+
+        setVetoMapsByMatchId(Object.fromEntries(entries));
+
+        if (entries.every(([, maps]) => maps.length) && refreshInterval) {
+          clearInterval(refreshInterval);
+          refreshInterval = undefined;
+        }
+      });
+    };
+
+    refreshVetoes();
+    refreshInterval = setInterval(refreshVetoes, 1000);
+
+    return () => {
+      isCurrent = false;
+      if (refreshInterval) clearInterval(refreshInterval);
+    };
+  }, [mode, selectedFixtures]);
+
   const selectedTournamentGroups = React.useMemo(
     () => getTournamentGroups(selectedFixtures),
     [selectedFixtures],
@@ -2665,6 +2720,11 @@ export default function () {
                         const awayMapScore = mapGame?.teams.find(
                           (team) => team.teamId === away?.teamId,
                         )?.score;
+                        const decidedMaps = vetoMapsByMatchId[match.id]?.length
+                          ? vetoMapsByMatchId[match.id]
+                          : match.status === Constants.MatchStatus.PLAYING
+                            ? match.games.map((matchGame) => matchGame.map)
+                            : [];
                         const isSwiss = Boolean(
                           Constants.TierSwissConfig[
                             match.competition.tier.slug as Constants.TierSlug
@@ -2744,6 +2804,23 @@ export default function () {
                                       <span>
                                         {homeMapScore ?? '-'}:{awayMapScore ?? '-'}
                                       </span>
+                                    </figcaption>
+                                  </figure>
+                                ) : decidedMaps.length ? (
+                                  <figure className="flex">
+                                    {decidedMaps.map((map, index) => (
+                                      <Image
+                                        key={`${index}__${map}`}
+                                        src={Util.convertMapPool(map, game, true)}
+                                        className="min-w-0 flex-1"
+                                      />
+                                    ))}
+                                    <figcaption>
+                                      <strong>
+                                        {decidedMaps
+                                          .map((map) => Util.convertMapPool(map, game))
+                                          .join(' · ')}
+                                      </strong>
                                     </figcaption>
                                   </figure>
                                 ) : (
