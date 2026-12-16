@@ -5,7 +5,7 @@
  */
 import React from 'react';
 import { useMainTabRefresh } from '@liga/frontend/hooks/main-tab-refresh';
-import { Link } from 'react-router-dom';
+import { Link, useLocation } from 'react-router-dom';
 import { addDays, differenceInDays, format } from 'date-fns';
 import { Constants, Eagers, Util } from '@liga/shared';
 import { cx, isFreeAgentTransfer } from '@liga/frontend/lib';
@@ -66,6 +66,9 @@ const NUM_UPCOMING = 6 + 1; // adds an extra for "next match"
 
 /** @constant */
 const NUM_PREVIOUS = 5;
+
+// history entries whose pregame request has already been acted on
+const handledPregameRequests = new Set<string>();
 
 const FACEIT_LEVEL_IMAGES: Record<number, string> = {
   1: faceitLevel1,
@@ -396,6 +399,7 @@ export function StatusBanner(props: StatusBannerProps) {
  */
 export default function () {
   const refreshToken = useMainTabRefresh();
+  const location = useLocation();
   const t = useTranslation('windows');
   const fmtShortDate = useFormatAppShortDate();
   const { state, dispatch } = React.useContext(AppStateContext);
@@ -767,6 +771,34 @@ export default function () {
     activeFaceitMatch?.status === Constants.MatchStatus.PLAYING;
   const isCalendarFaceitBlocked =
     !activeFaceitMatchChecked || isFaceitMatchroomLocked || isActiveFaceitMatchroom;
+
+  // open the pregame when arriving through the calendar's play button
+  const requestedPregameMatchId = (location.state as { pregameMatchId?: number } | null)
+    ?.pregameMatchId;
+
+  React.useEffect(() => {
+    if (
+      !requestedPregameMatchId ||
+      spotlight?.id !== requestedPregameMatchId ||
+      !activeFaceitMatchChecked ||
+      handledPregameRequests.has(location.key)
+    ) {
+      return;
+    }
+
+    // this page stays mounted between visits, so each request only counts once
+    handledPregameRequests.add(location.key);
+
+    if (state.working || !isMatchday || isBenched || isActiveFaceitMatchroom) {
+      return;
+    }
+
+    audioClick();
+    api.window.send<ModalRequest>(Constants.WindowIdentifier.Modal, {
+      target: '/pregame',
+      payload: spotlight.id,
+    });
+  }, [location.key, requestedPregameMatchId, spotlight?.id, activeFaceitMatchChecked]);
 
   React.useEffect(() => {
     if (

@@ -3815,6 +3815,11 @@ button.inbox-chats-nav:hover {
     @apply border-base-content/15 bg-base-100 hover:border-primary/70 h-7 min-h-7 rounded text-[0.65rem] shadow-none;
   }
 
+  /* same orange as the dashboard's play button */
+  .calendar-my-match-actions .btn.btn-primary:enabled {
+    @apply border-primary bg-primary text-primary-content hover:brightness-110;
+  }
+
   .calendar-my-day-empty {
     @apply text-base-content/55 flex min-h-40 flex-col items-center justify-center gap-2 p-6 text-center;
   }

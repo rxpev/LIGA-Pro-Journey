@@ -1263,6 +1263,9 @@ export default function () {
   const t = useTranslation('windows');
   const navigate = useNavigate();
   const { state } = React.useContext(AppStateContext);
+  const isBenched = Boolean(
+    state.profile?.team && !state.profile.trialTeamId && state.profile.player?.starter === false,
+  );
   const playerId = state.profile?.player?.id ?? null;
   const [current, setCurrent] = useViewState('calendar.current', state.profile?.date || new Date());
   const defaultMode = React.useMemo<CalendarMode>(
@@ -2727,6 +2730,13 @@ export default function () {
                           : match.status === Constants.MatchStatus.PLAYING
                             ? match.games.map((matchGame) => matchGame.map)
                             : [];
+                        // match details replace the play button once there are any
+                        const canBePlayed =
+                          !match._count.events &&
+                          match.status !== Constants.MatchStatus.COMPLETED &&
+                          match.competitors.some(
+                            (competitor) => competitor.teamId === state.profile?.teamId,
+                          );
                         const isSwiss = Boolean(
                           Constants.TierSwissConfig[
                             match.competition.tier.slug as Constants.TierSlug
@@ -3047,24 +3057,44 @@ export default function () {
                                     {t('main.dashboard.viewBracket')}
                                   </button>
                                 ))}
-                              <button
-                                className="btn btn-sm"
-                                disabled={!match._count.events}
-                                title={
-                                  match._count.events > 0
-                                    ? t('shared.viewMatchDetails')
-                                    : t('shared.noMatchDetails')
-                                }
-                                onClick={() =>
-                                  match._count.events > 0 &&
-                                  api.window.send<ModalRequest>(Constants.WindowIdentifier.Modal, {
-                                    target: '/postgame',
-                                    payload: match.id,
-                                  })
-                                }
-                              >
-                                {t('shared.viewMatchDetails')}
-                              </button>
+                              {canBePlayed ? (
+                                <button
+                                  className="btn btn-primary btn-sm"
+                                  data-interaction-sound="none"
+                                  disabled={
+                                    state.working ||
+                                    isBenched ||
+                                    match.date.toISOString() !== state.profile.date.toISOString()
+                                  }
+                                  onClick={() =>
+                                    navigate('/', { state: { pregameMatchId: match.id } })
+                                  }
+                                >
+                                  {t('main.dashboard.play')}
+                                </button>
+                              ) : (
+                                <button
+                                  className="btn btn-sm"
+                                  disabled={!match._count.events}
+                                  title={
+                                    match._count.events > 0
+                                      ? t('shared.viewMatchDetails')
+                                      : t('shared.noMatchDetails')
+                                  }
+                                  onClick={() =>
+                                    match._count.events > 0 &&
+                                    api.window.send<ModalRequest>(
+                                      Constants.WindowIdentifier.Modal,
+                                      {
+                                        target: '/postgame',
+                                        payload: match.id,
+                                      },
+                                    )
+                                  }
+                                >
+                                  {t('shared.viewMatchDetails')}
+                                </button>
+                              )}
                             </footer>
                           </section>
                         );
