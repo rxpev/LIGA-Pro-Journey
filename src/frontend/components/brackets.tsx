@@ -252,7 +252,10 @@ function BracketCard(props: {
   const competitors = [...props.match.competitors].sort((a, b) => a.seed - b.seed);
   const emptySlotLabel = props.match.status === Constants.MatchStatus.COMPLETED ? 'BYE' : 'TBD';
   const isMatchHighlighted = matchHasTeam(props.match, props.highlightedTeamId);
-  const canOpenMatch = !props.match.isPlaceholder && props.match._count?.events > 0;
+  const isUpcomingMatch =
+    props.match.status !== Constants.MatchStatus.COMPLETED && competitors.length === 2;
+  const canOpenMatch =
+    !props.match.isPlaceholder && (isUpcomingMatch || props.match._count?.events > 0);
   const handleMatchClick = (event: React.MouseEvent<HTMLElement>) => {
     if (canOpenMatch) {
       props.onMatchClick?.(props.match, { x: event.clientX, y: event.clientY });

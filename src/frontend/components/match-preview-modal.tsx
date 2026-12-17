@@ -1,6 +1,8 @@
 import React from 'react';
+import { subMonths } from 'date-fns';
 import { Constants, Eagers, Util } from '@liga/shared';
 import { cx } from '@liga/frontend/lib';
+import { AppStateContext } from '@liga/frontend/redux';
 
 type Match = Awaited<ReturnType<typeof api.matches.all<typeof Eagers.matchEvents>>>[number];
 type Player = Match['players'][number];
@@ -23,7 +25,7 @@ function playersForTeam(match: Match, teamId: number) {
   );
 }
 
-function playerRating(player: Player, events: Match['events']) {
+function playerRating(player: Pick<Player, 'id'>, events: Match['events']) {
   const relevantEvents = events.filter((event) => event.weapon !== null || event.assistId);
   const gameIds = [...new Set(relevantEvents.map((event) => event.gameId))];
   const ratings = gameIds.map((gameId) => {
@@ -46,7 +48,11 @@ export default function MatchPreviewModal(props: {
   onPlayerClick: (playerId: number) => void;
   onTeamClick: (teamId: number) => void;
 }) {
+  const { state } = React.useContext(AppStateContext);
   const [match, setMatch] = React.useState<Match>();
+  const [recentRatings, setRecentRatings] = React.useState<
+    Record<number, { maps: number; rating: number }>
+  >({});
 
   React.useEffect(() => {
     setMatch(undefined);
@@ -57,18 +63,55 @@ export default function MatchPreviewModal(props: {
       .then((matches) => setMatch(matches[0]));
   }, [props.matchId]);
 
+  React.useEffect(() => {
+    setRecentRatings({});
+
+    if (
+      !state.profile?.simulateNpcMatchStats ||
+      !match ||
+      match.status === Constants.MatchStatus.COMPLETED
+    ) {
+      return;
+    }
+
+    api.matches
+      .recentPlayerRatings(
+        match.competitors.map((competitor) => competitor.team.id),
+        subMonths(state.profile.date, 6),
+        state.profile.date,
+      )
+      .then(setRecentRatings);
+  }, [match, state.profile]);
+
   const popupPosition = {
     left: Math.min(Math.max(props.position.x, 12), Math.max(12, window.innerWidth - 396)),
     top: Math.min(Math.max(props.position.y, 12), Math.max(12, window.innerHeight - 470)),
   };
-  const lineupPlayers = match
-    ? match.competitors.map((competitor) =>
-        playersForTeam(match, competitor.team.id).sort(
+  const isUpcoming = !!match && match.status !== Constants.MatchStatus.COMPLETED;
+  // upcoming matches have no player snapshot yet, so show the expected starters
+  const lineupPlayers: Array<Array<Pick<Player, 'id' | 'name' | 'avatar'>>> = !match
+    ? []
+    : match.competitors.map((competitor) => {
+        if (isUpcoming) {
+          return state.profile
+            ? Util.getSquad(
+                competitor.team as unknown as Parameters<typeof Util.getSquad>[0],
+                state.profile,
+                true,
+              )
+            : [];
+        }
+
+        return playersForTeam(match, competitor.team.id).sort(
           (playerA, playerB) =>
             playerRating(playerB, match.events) - playerRating(playerA, match.events),
-        ),
-      )
-    : [];
+        );
+      });
+  const playedGames = (match?.games ?? [])
+    .filter((game) => game.status === Constants.MatchStatus.COMPLETED)
+    .sort((gameA, gameB) => gameA.num - gameB.num);
+  // like the pregame modal, form ratings need NPC match stats to be simulated
+  const showRatings = !isUpcoming || !!state.profile?.simulateNpcMatchStats;
 
   return (
     <div className="fixed inset-0 z-[120]" onClick={props.onClose}>
@@ -104,25 +147,31 @@ export default function MatchPreviewModal(props: {
                 />
               </span>
               <strong className="absolute top-1/2 left-1/2 w-10 -translate-x-1/2 -translate-y-1/2 text-center text-sm whitespace-nowrap tabular-nums">
-                <span
-                  className={
-                    match.competitors[0].result === Constants.MatchResult.WIN
-                      ? 'text-success'
-                      : 'text-error'
-                  }
-                >
-                  {match.competitors[0].score ?? '-'}
-                </span>
-                <span className="px-1 opacity-60">:</span>
-                <span
-                  className={
-                    match.competitors[1].result === Constants.MatchResult.WIN
-                      ? 'text-success'
-                      : 'text-error'
-                  }
-                >
-                  {match.competitors[1].score ?? '-'}
-                </span>
+                {isUpcoming ? (
+                  <span className="opacity-60">Bo{match.games.length}</span>
+                ) : (
+                  <>
+                    <span
+                      className={
+                        match.competitors[0].result === Constants.MatchResult.WIN
+                          ? 'text-success'
+                          : 'text-error'
+                      }
+                    >
+                      {match.competitors[0].score ?? '-'}
+                    </span>
+                    <span className="px-1 opacity-60">:</span>
+                    <span
+                      className={
+                        match.competitors[1].result === Constants.MatchResult.WIN
+                          ? 'text-success'
+                          : 'text-error'
+                      }
+                    >
+                      {match.competitors[1].score ?? '-'}
+                    </span>
+                  </>
+                )}
               </strong>
               <span
                 className="absolute top-1/2 left-1/2 flex -translate-y-1/2 items-center gap-1 font-bold"
@@ -141,52 +190,59 @@ export default function MatchPreviewModal(props: {
                 </button>
               </span>
             </header>
-            <div className="px-4 py-3">
-              <h3 className="mb-2 text-center text-sm font-bold">Maps</h3>
-              <div className="space-y-1 text-sm">
-                {match.games
-                  .filter((game) => game.status === Constants.MatchStatus.COMPLETED)
-                  .map((game) => {
-                    const homeScore =
-                      game.teams.find((team) => team.teamId === match.competitors[0].teamId)
-                        ?.score ?? game.teams[0]?.score;
-                    const awayScore =
-                      game.teams.find((team) => team.teamId === match.competitors[1].teamId)
-                        ?.score ?? game.teams[1]?.score;
-                    const homeWon = homeScore != null && awayScore != null && homeScore > awayScore;
-                    const awayWon = homeScore != null && awayScore != null && awayScore > homeScore;
+            <div className={cx('px-4 py-3', isUpcoming && 'pb-4')}>
+              {(!isUpcoming || playedGames.length > 0) && (
+                <div className="mb-4">
+                  <h3 className="mb-2 text-center text-sm font-bold">Maps</h3>
+                  <div className="space-y-1 text-sm">
+                    {playedGames.map((game) => {
+                      const homeScore =
+                        game.teams.find((team) => team.teamId === match.competitors[0].teamId)
+                          ?.score ?? game.teams[0]?.score;
+                      const awayScore =
+                        game.teams.find((team) => team.teamId === match.competitors[1].teamId)
+                          ?.score ?? game.teams[1]?.score;
+                      const homeWon =
+                        homeScore != null && awayScore != null && homeScore > awayScore;
+                      const awayWon =
+                        homeScore != null && awayScore != null && awayScore > homeScore;
 
-                    return (
-                      <div
-                        className="grid grid-cols-[2.5rem_7rem_2.5rem] items-center justify-center gap-2 whitespace-nowrap"
-                        key={game.id}
-                      >
-                        <span
-                          className={cx(
-                            'text-center tabular-nums',
-                            homeWon ? 'text-success' : 'text-base-content/60',
-                          )}
+                      return (
+                        <div
+                          className="grid grid-cols-[2.5rem_7rem_2.5rem] items-center justify-center gap-2 whitespace-nowrap"
+                          key={game.id}
                         >
-                          {homeScore ?? '-'}
-                        </span>
-                        <span className="text-center">
-                          {Util.convertMapPool(game.map, Constants.Game.CSGO)}
-                        </span>
-                        <span
-                          className={cx(
-                            'text-center tabular-nums',
-                            awayWon ? 'text-success' : 'text-base-content/60',
-                          )}
-                        >
-                          {awayScore ?? '-'}
-                        </span>
-                      </div>
-                    );
-                  })}
-              </div>
-              <div className="mt-4">
+                          <span
+                            className={cx(
+                              'text-center tabular-nums',
+                              homeWon ? 'text-success' : 'text-base-content/60',
+                            )}
+                          >
+                            {homeScore ?? '-'}
+                          </span>
+                          <span className="text-center">
+                            {Util.convertMapPool(game.map, Constants.Game.CSGO)}
+                          </span>
+                          <span
+                            className={cx(
+                              'text-center tabular-nums',
+                              awayWon ? 'text-success' : 'text-base-content/60',
+                            )}
+                          >
+                            {awayScore ?? '-'}
+                          </span>
+                        </div>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
+              <div>
                 <div className="text-center text-xs font-bold">
                   <h3>Lineups</h3>
+                  {isUpcoming && showRatings && (
+                    <p className="text-base-content/60 font-normal">Rating (past 6 months)</p>
+                  )}
                 </div>
                 <div className="mt-2 space-y-1 text-sm">
                   {Array.from({
@@ -194,11 +250,21 @@ export default function MatchPreviewModal(props: {
                   }).map((_, index) => {
                     const homePlayer = lineupPlayers[0]?.[index];
                     const awayPlayer = lineupPlayers[1]?.[index];
-                    const homeRating = homePlayer ? playerRating(homePlayer, match.events) : null;
-                    const awayRating = awayPlayer ? playerRating(awayPlayer, match.events) : null;
+                    const [homeRating, awayRating] = [homePlayer, awayPlayer].map((player) => {
+                      if (!player) {
+                        return undefined;
+                      }
+
+                      return isUpcoming
+                        ? recentRatings[player.id]?.rating
+                        : playerRating(player, match.events);
+                    });
                     return (
                       <div
-                        className="grid grid-cols-[1fr_auto_auto_1fr] items-center gap-x-3"
+                        className={cx(
+                          'grid items-center gap-x-3',
+                          showRatings ? 'grid-cols-[1fr_auto_auto_1fr]' : 'grid-cols-2',
+                        )}
                         key={`${homePlayer?.id ?? 'home'}-${awayPlayer?.id ?? 'away'}`}
                       >
                         <button
@@ -215,8 +281,12 @@ export default function MatchPreviewModal(props: {
                           </span>
                           {homePlayer?.name ?? ''}
                         </button>
-                        <span className="tabular-nums">{homeRating?.toFixed(2) ?? '-'}</span>
-                        <span className="tabular-nums">{awayRating?.toFixed(2) ?? '-'}</span>
+                        {showRatings && (
+                          <>
+                            <span className="tabular-nums">{homeRating?.toFixed(2) ?? '-'}</span>
+                            <span className="tabular-nums">{awayRating?.toFixed(2) ?? '-'}</span>
+                          </>
+                        )}
                         <button
                           type="button"
                           className="hover:text-primary flex min-w-0 cursor-pointer flex-row-reverse items-center gap-1.5 truncate text-right"
@@ -237,15 +307,17 @@ export default function MatchPreviewModal(props: {
                 </div>
               </div>
             </div>
-            <footer className="flex gap-2 px-3 pt-2 pb-3">
-              <button
-                type="button"
-                className="btn flex-1 bg-[#4d6783] text-[#d8e5f1]"
-                onClick={props.onOpenMatch}
-              >
-                Match page
-              </button>
-            </footer>
+            {!isUpcoming && (
+              <footer className="flex gap-2 px-3 pt-2 pb-3">
+                <button
+                  type="button"
+                  className="btn flex-1 bg-[#4d6783] text-[#d8e5f1]"
+                  onClick={props.onOpenMatch}
+                >
+                  Match page
+                </button>
+              </footer>
+            )}
           </>
         )}
       </section>

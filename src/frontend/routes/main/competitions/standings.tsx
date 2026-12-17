@@ -958,6 +958,32 @@ export default function () {
       .then(setBracket);
   }, [competition, isSwiss]);
 
+  const previewModal = previewMatchId != null && (
+    <MatchPreviewModal
+      matchId={previewMatchId}
+      position={previewPosition}
+      onClose={() => setPreviewMatchId(undefined)}
+      onTeamClick={(teamId) => {
+        setPreviewMatchId(undefined);
+        navigate(`/teams?teamId=${teamId}`);
+      }}
+      onPlayerClick={(playerId) => {
+        setPreviewMatchId(undefined);
+        api.window.send<ModalRequest>(Constants.WindowIdentifier.Modal, {
+          target: '/transfer',
+          payload: playerId,
+        });
+      }}
+      onOpenMatch={() => {
+        api.window.send<ModalRequest>(Constants.WindowIdentifier.Modal, {
+          target: '/postgame',
+          payload: previewMatchId,
+        });
+        setPreviewMatchId(undefined);
+      }}
+    />
+  );
+
   if (competition.tier.groupSize) {
     return (
       <section>
@@ -1096,6 +1122,7 @@ export default function () {
               </footer>
             </>
           )}
+          {previewModal}
         </section>
       );
     }
@@ -1112,6 +1139,7 @@ export default function () {
           }}
           onTeamClick={(team) => navigate(`/teams?teamId=${team.id}`)}
         />
+        {previewModal}
       </section>
     );
   }
@@ -1142,31 +1170,7 @@ export default function () {
           }
         }}
       />
-      {previewMatchId != null && (
-        <MatchPreviewModal
-          matchId={previewMatchId}
-          position={previewPosition}
-          onClose={() => setPreviewMatchId(undefined)}
-          onTeamClick={(teamId) => {
-            setPreviewMatchId(undefined);
-            navigate(`/teams?teamId=${teamId}`);
-          }}
-          onPlayerClick={(playerId) => {
-            setPreviewMatchId(undefined);
-            api.window.send<ModalRequest>(Constants.WindowIdentifier.Modal, {
-              target: '/transfer',
-              payload: playerId,
-            });
-          }}
-          onOpenMatch={() => {
-            api.window.send<ModalRequest>(Constants.WindowIdentifier.Modal, {
-              target: '/postgame',
-              payload: previewMatchId,
-            });
-            setPreviewMatchId(undefined);
-          }}
-        />
-      )}
+      {previewModal}
     </section>
   );
 }
