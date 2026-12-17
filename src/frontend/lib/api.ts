@@ -662,6 +662,8 @@ export default {
       >,
     count: (where?: Prisma.PlayerWhereInput) =>
       ipcRenderer.invoke(Constants.IPCRoute.PLAYERS_COUNT, where) as Promise<number>,
+    transferHistory: <T>() =>
+      ipcRenderer.invoke(Constants.IPCRoute.PLAYERS_TRANSFER_HISTORY) as Promise<T>,
     find: <T = typeof Eagers.player>(query: Prisma.PlayerFindFirstArgs) =>
       ipcRenderer.invoke(Constants.IPCRoute.PLAYERS_FIND, query) as Promise<
         Prisma.PlayerGetPayload<T>

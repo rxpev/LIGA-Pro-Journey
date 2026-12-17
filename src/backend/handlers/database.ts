@@ -486,6 +486,88 @@ export default function registerDatabaseHandlers() {
     return prisma.player.findMany(query);
   });
 
+  // Career-stint history for the transfer feed (dashboard + transfer history
+  // modal). Returns exactly what `player.findMany` returned for the renderer's
+  // history query (players with at least one stint in table order, stints by
+  // startedAt/id, each with id/name/blazon of its team), but as one joined
+  // read instead of hydrating every player and stint through nested relation
+  // queries. The dashboard requests this on every simulated day.
+  ipcMain.handle(Constants.IPCRoute.PLAYERS_TRANSFER_HISTORY, async () => {
+    const prisma = await DatabaseClient.connect();
+    const rows = await prisma.$queryRawUnsafe<Array<Record<string, unknown>>>(`
+      SELECT
+        p."id" AS "playerId",
+        p."name" AS "playerName",
+        p."avatar" AS "playerAvatar",
+        s."id" AS "stintId",
+        s."teamId" AS "teamId",
+        s."starter" AS "starter",
+        s."isTrial" AS "isTrial",
+        s."startedAt" AS "startedAt",
+        s."endedAt" AS "endedAt",
+        t."id" AS "stintTeamId",
+        t."name" AS "stintTeamName",
+        t."blazon" AS "stintTeamBlazon"
+      FROM "CareerStint" s
+      INNER JOIN "Player" p ON p."id" = s."playerId"
+      LEFT JOIN "Team" t ON t."id" = s."teamId"
+      ORDER BY p."id" ASC, s."startedAt" ASC, s."id" ASC
+    `);
+    const toNumber = (value: unknown) => (value == null ? null : Number(value));
+    const toBoolean = (value: unknown) =>
+      value === true || value === 1 || value === BigInt(1) || value === '1' || value === 'true';
+    const toDate = (value: unknown) =>
+      value == null
+        ? null
+        : value instanceof Date
+          ? value
+          : new Date(typeof value === 'bigint' ? Number(value) : (value as string | number));
+    const players: Array<{
+      id: number;
+      name: string;
+      avatar: string | null;
+      careerStints: Array<{
+        id: number;
+        teamId: number | null;
+        starter: boolean;
+        isTrial: boolean;
+        startedAt: Date;
+        endedAt: Date | null;
+        team: { id: number; name: string; blazon: string } | null;
+      }>;
+    }> = [];
+    for (const row of rows) {
+      const playerId = Number(row.playerId);
+      let player = players[players.length - 1];
+      if (!player || player.id !== playerId) {
+        player = {
+          id: playerId,
+          name: row.playerName as string,
+          avatar: (row.playerAvatar as string | null) ?? null,
+          careerStints: [],
+        };
+        players.push(player);
+      }
+      player.careerStints.push({
+        id: Number(row.stintId),
+        teamId: toNumber(row.teamId),
+        starter: toBoolean(row.starter),
+        isTrial: toBoolean(row.isTrial),
+        startedAt: toDate(row.startedAt),
+        endedAt: toDate(row.endedAt),
+        team:
+          row.stintTeamId == null
+            ? null
+            : {
+                id: Number(row.stintTeamId),
+                name: row.stintTeamName as string,
+                blazon: row.stintTeamBlazon as string,
+              },
+      });
+    }
+    return players;
+  });
+
   ipcMain.handle(Constants.IPCRoute.PLAYERS_COUNT, async (_, where) => {
     const prisma = await DatabaseClient.connect();
     return prisma.player.count({ where });

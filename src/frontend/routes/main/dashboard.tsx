@@ -66,6 +66,7 @@ const NUM_UPCOMING = 6 + 1; // adds an extra for "next match"
 
 /** @constant */
 const NUM_PREVIOUS = 5;
+const DASHBOARD_SIM_REFRESH_MS = 1500;
 
 /**
  * A series with a finished map resumes from the postgame screen, which shows the
@@ -425,6 +426,33 @@ export default function () {
     [state.profile],
   );
   const isFaceitMatchroomLocked = !!state.faceitMatchRoom && !state.faceitMatchCompleted;
+
+  // The data-heavy dashboard panels (matches, spotlight, transfers, FACEIT
+  // card) used to reload on every simulated day. Those reloads run in the main
+  // process next to the simulation and slowed it down considerably. While the
+  // calendar is advancing they now follow this throttled copy of the profile:
+  // at most one reload every DASHBOARD_SIM_REFRESH_MS, and always one as soon
+  // as the calendar stops, so the final state is exactly as before.
+  const [dataProfile, setDataProfile] = React.useState(state.profile);
+  const lastDataProfileRefresh = React.useRef(0);
+  React.useEffect(() => {
+    const refresh = () => {
+      lastDataProfileRefresh.current = Date.now();
+      setDataProfile(state.profile);
+    };
+    if (!state.working) {
+      refresh();
+      return;
+    }
+    const wait = DASHBOARD_SIM_REFRESH_MS - (Date.now() - lastDataProfileRefresh.current);
+    if (wait <= 0) {
+      refresh();
+      return;
+    }
+    const timer = setTimeout(refresh, wait);
+    return () => clearTimeout(timer);
+  }, [state.profile, state.working]);
+
   const [settings, setSettings] = React.useState(Constants.Settings);
   const [upcoming, setUpcoming] = React.useState<
     Awaited<ReturnType<typeof api.matches.upcoming<typeof Eagers.match>>>
@@ -565,21 +593,21 @@ export default function () {
 
   // fetch upcoming list of matches
   React.useEffect(() => {
-    if (!state.profile) {
+    if (!dataProfile) {
       return;
     }
 
-    if (!state.profile.teamId) {
+    if (!dataProfile.teamId) {
       setUpcoming([]);
       return;
     }
 
     api.matches.upcoming(Eagers.match, NUM_UPCOMING).then(setUpcoming);
-  }, [state.profile, refreshToken]);
+  }, [dataProfile, refreshToken]);
 
   // fetch recent transfers
   React.useEffect(() => {
-    if (!state.profile) {
+    if (!dataProfile) {
       return;
     }
 
@@ -601,10 +629,10 @@ export default function () {
         },
       })
       .then(setTransfers);
-  }, [state.profile, refreshToken]);
+  }, [dataProfile, refreshToken]);
 
   React.useEffect(() => {
-    if (!state.profile) return;
+    if (!dataProfile) return;
     let active = true;
     loadTransferEvents().then((events) => {
       if (active) setRecentTransferEvents(events.slice(0, 4));
@@ -612,10 +640,10 @@ export default function () {
     return () => {
       active = false;
     };
-  }, [state.profile?.id, state.profile?.date, refreshToken]);
+  }, [dataProfile?.id, dataProfile?.date, refreshToken]);
 
   React.useEffect(() => {
-    if (!state.profile || (state.profile.teamId && state.profile.player?.transferListed !== true)) {
+    if (!dataProfile || (dataProfile.teamId && dataProfile.player?.transferListed !== true)) {
       setDashboardFaceit(null);
       return;
     }
@@ -634,10 +662,10 @@ export default function () {
       active = false;
     };
   }, [
-    state.profile?.id,
-    state.profile?.date,
-    state.profile?.teamId,
-    state.profile?.player?.transferListed,
+    dataProfile?.id,
+    dataProfile?.date,
+    dataProfile?.teamId,
+    dataProfile?.player?.transferListed,
     refreshToken,
   ]);
 
@@ -692,7 +720,7 @@ export default function () {
   React.useEffect(() => {
     const [nextMatch] = upcoming.slice(0, 1);
 
-    if (!state.profile || !state.profile.teamId) {
+    if (!dataProfile || !dataProfile.teamId) {
       setPrevious([]);
       return;
     }
@@ -701,8 +729,8 @@ export default function () {
       return;
     }
 
-    api.matches.previous(Eagers.match, state.profile.teamId).then(setPrevious);
-  }, [upcoming, state.profile, refreshToken]);
+    api.matches.previous(Eagers.match, dataProfile.teamId).then(setPrevious);
+  }, [upcoming, dataProfile, refreshToken]);
 
   // fill in rows if not enough upcoming matches
   const upcomingFiller = React.useMemo(

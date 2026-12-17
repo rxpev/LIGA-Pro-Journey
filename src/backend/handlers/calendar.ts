@@ -253,6 +253,32 @@ async function reconcilePlayerScoutingCheck(
 }
 
 /**
+ * Calendar runs commit thousands of small transactions (match results, events,
+ * transfers, news). With the default `synchronous=FULL`, SQLite flushes the WAL
+ * to disk on every one of those commits, which is slow on Windows. While the
+ * calendar advances, use `NORMAL`: every commit stays atomic and the save can
+ * never be corrupted, only an OS crash or power cut could drop the very last
+ * simulated days. When the run ends, FULL is restored and the WAL is
+ * checkpointed so the finished run is on disk before the integrity seal is
+ * written, exactly as before.
+ */
+async function setCalendarRunDurability(fastCommits: boolean) {
+  try {
+    await DatabaseClient.prisma.$queryRawUnsafe(
+      `PRAGMA synchronous = ${fastCommits ? 'NORMAL' : 'FULL'}`,
+    );
+    if (!fastCommits) {
+      await DatabaseClient.prisma.$queryRawUnsafe('PRAGMA wal_checkpoint(FULL)');
+    }
+  } catch (error) {
+    Engine.Runtime.Instance.log.warn(
+      'Could not change SQLite synchronous mode for the calendar run: %s',
+      (error as Error)?.message,
+    );
+  }
+}
+
+/**
  * Engine middleware: start of each tick.
  */
 async function onTickStart() {
@@ -783,9 +809,11 @@ export default function () {
           days = differenceInDays(to, from);
         }
 
+        await setCalendarRunDurability(true);
         await Engine.Runtime.Instance.start(days);
       } finally {
         try {
+          if (DatabaseClient.connected) await setCalendarRunDurability(false);
           // Calendar simulation commits directly to SQLite. Refresh the
           // protected snapshot at the same completion boundary so a later
           // crash cannot leave years of history paired with the initial seal.

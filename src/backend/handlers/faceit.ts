@@ -137,24 +137,63 @@ async function getFaceitLeaderboard(
     limit?: number;
   },
 ) {
-  const players = await prisma.player.findMany({
-    include: {
-      country: {
-        include: {
-          continent: {
-            include: {
-              federation: true,
+  // The dashboard requests this every simulated day. Read only the columns
+  // the leaderboard uses in one joined query instead of hydrating every
+  // player with nested country/continent/federation/team objects. The rows
+  // keep the previous id order (table order) and expose the same values, so
+  // ranking and tie order are unchanged.
+  const rows = await prisma.$queryRawUnsafe(
+    `SELECT
+       p."id" AS "id",
+       p."name" AS "name",
+       p."elo" AS "elo",
+       c."code" AS "countryCode",
+       c."name" AS "countryName",
+       cf."id" AS "countryFederationId",
+       cf."slug" AS "countryFederationSlug",
+       t."id" AS "teamId",
+       t."competitionFederationId" AS "teamCompetitionFederationId",
+       tf."slug" AS "teamCompetitionFederationSlug"
+     FROM "Player" p
+     LEFT JOIN "Country" c ON c."id" = p."countryId"
+     LEFT JOIN "Continent" ct ON ct."id" = c."continentId"
+     LEFT JOIN "Federation" cf ON cf."id" = ct."federationId"
+     LEFT JOIN "Team" t ON t."id" = p."teamId"
+     LEFT JOIN "Federation" tf ON tf."id" = t."competitionFederationId"
+     ORDER BY p."id" ASC`,
+  );
+  const toNumber = (value: unknown) => (value == null ? null : Number(value));
+  const players = (rows as Array<Record<string, unknown>>).map((row) => ({
+    id: Number(row.id),
+    name: row.name as string | null,
+    elo: toNumber(row.elo),
+    country:
+      row.countryCode == null && row.countryName == null
+        ? null
+        : {
+            code: row.countryCode as string | null,
+            name: row.countryName as string | null,
+            continent: {
+              federation:
+                row.countryFederationId == null
+                  ? null
+                  : {
+                      id: Number(row.countryFederationId),
+                      slug: row.countryFederationSlug as string | null,
+                    },
             },
           },
-        },
-      },
-      team: {
-        include: {
-          competitionFederation: true,
-        },
-      },
-    },
-  });
+    team:
+      row.teamId == null
+        ? null
+        : {
+            competitionFederationId: toNumber(row.teamCompetitionFederationId),
+            competitionFederation:
+              row.teamCompetitionFederationId == null
+                ? null
+                : { slug: row.teamCompetitionFederationSlug as string | null },
+          },
+  }));
 
   const rankedEntries = players
     .map((player: any) => {

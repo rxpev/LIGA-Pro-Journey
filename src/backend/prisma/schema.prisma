@@ -93,6 +93,7 @@ model CompetitionToTeam {
   teamId        Int?
 
   @@index([teamId, position])
+  @@index([competitionId])
 }
 
 /// A team's position in the global Elo table at the close of a calendar month.
@@ -209,6 +210,8 @@ model Game {
   // belongs to
   match   Match @relation(fields: [matchId], references: [id])
   matchId Int
+
+  @@index([matchId])
 }
 
 model GameMap {
@@ -230,6 +233,8 @@ model GameToTeam {
   gameId Int
   team   Team? @relation(fields: [teamId], references: [id])
   teamId Int?
+
+  @@index([gameId])
 }
 
 model GameVersion {

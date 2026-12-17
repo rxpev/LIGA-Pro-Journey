@@ -114,7 +114,26 @@ function isRegionIdentity(value: unknown): value is RegionIdentity {
   );
 }
 
+// Stored policies are a handful of short JSON strings that are re-read for
+// every team/candidate comparison during transfer sweeps. Parsing is pure, so
+// remember each string's result and hand out a fresh copy every time.
+const parsedPolicyCache = new Map<string, NpcTransferRecruitmentPolicy | null>();
+const PARSED_POLICY_CACHE_LIMIT = 4096;
+
 function parseNpcTransferRecruitmentPolicy(
+  value: TeamLike['npcRecruitmentPolicy'],
+): NpcTransferRecruitmentPolicy | null {
+  if (typeof value !== 'string') return parseNpcTransferRecruitmentPolicyUncached(value);
+  let cached = parsedPolicyCache.get(value);
+  if (cached === undefined) {
+    cached = parseNpcTransferRecruitmentPolicyUncached(value);
+    if (parsedPolicyCache.size >= PARSED_POLICY_CACHE_LIMIT) parsedPolicyCache.clear();
+    parsedPolicyCache.set(value, cached);
+  }
+  return cached ? { ...cached } : null;
+}
+
+function parseNpcTransferRecruitmentPolicyUncached(
   value: TeamLike['npcRecruitmentPolicy'],
 ): NpcTransferRecruitmentPolicy | null {
   let parsed: unknown = value;
@@ -419,7 +438,22 @@ function getNpcTransferNationalLockAffinityGroups(team: TeamLike, countryId: num
 }
 
 export function isNpcTransferNationalAffinityCandidate(team: TeamLike, candidate: PlayerLike) {
-  const identity = getNpcTransferTeamIdentity(team);
+  return isNpcTransferNationalAffinityCandidateForIdentity(
+    team,
+    candidate,
+    getNpcTransferTeamIdentity(team),
+  );
+}
+
+/**
+ * Same as isNpcTransferNationalAffinityCandidate, for callers that already
+ * resolved `getNpcTransferTeamIdentity(team)` for this unchanged team.
+ */
+export function isNpcTransferNationalAffinityCandidateForIdentity(
+  team: TeamLike,
+  candidate: PlayerLike,
+  identity: NpcTransferTeamIdentity,
+) {
   if (identity.type !== 'national-lock' || candidate.countryId === identity.countryId) return false;
   return getNpcTransferNationalLockAffinityGroups(team, identity.countryId).some((group) =>
     isNpcTransferAffinityCountry(candidate, group),
@@ -500,7 +534,18 @@ export function getNpcTransferTeamIdentity(team: TeamLike): NpcTransferTeamIdent
 }
 
 export function isNpcTransferCompatible(team: TeamLike, candidate: PlayerLike) {
-  const identity = getNpcTransferTeamIdentity(team);
+  return isNpcTransferCompatibleForIdentity(team, candidate, getNpcTransferTeamIdentity(team));
+}
+
+/**
+ * Same as isNpcTransferCompatible, for callers that already resolved
+ * `getNpcTransferTeamIdentity(team)` for this unchanged team.
+ */
+export function isNpcTransferCompatibleForIdentity(
+  team: TeamLike,
+  candidate: PlayerLike,
+  identity: NpcTransferTeamIdentity,
+) {
   if (identity.type === 'cis-core') return isNpcTransferCisCountry(candidate);
   if (identity.type === 'affinity-core') {
     return isNpcTransferAffinityCountry(candidate, identity.affinityGroup);
@@ -508,15 +553,32 @@ export function isNpcTransferCompatible(team: TeamLike, candidate: PlayerLike) {
   if (identity.type !== 'national-lock') return true;
   return (
     candidate.countryId === identity.countryId ||
-    isNpcTransferNationalAffinityCandidate(team, candidate)
+    isNpcTransferNationalAffinityCandidateForIdentity(team, candidate, identity)
   );
 }
 
 export function getNpcTransferCompatibilityScore(team: TeamLike, candidate: PlayerLike) {
-  const identity = getNpcTransferTeamIdentity(team);
+  return getNpcTransferCompatibilityScoreForIdentity(
+    team,
+    candidate,
+    getNpcTransferTeamIdentity(team),
+  );
+}
+
+/**
+ * Same as getNpcTransferCompatibilityScore, for callers that already resolved
+ * `getNpcTransferTeamIdentity(team)` for this unchanged team.
+ */
+export function getNpcTransferCompatibilityScoreForIdentity(
+  team: TeamLike,
+  candidate: PlayerLike,
+  identity: NpcTransferTeamIdentity,
+) {
   if (identity.type === 'national-lock') {
     if (candidate.countryId === identity.countryId) return 250;
-    return isNpcTransferNationalAffinityCandidate(team, candidate) ? 35 : Number.NEGATIVE_INFINITY;
+    return isNpcTransferNationalAffinityCandidateForIdentity(team, candidate, identity)
+      ? 35
+      : Number.NEGATIVE_INFINITY;
   }
 
   if (identity.type === 'cis-core' || identity.type === 'affinity-core') {

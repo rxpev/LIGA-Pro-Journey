@@ -1,7 +1,7 @@
 import { Prisma } from '@prisma/client';
 
 const columns = {
-  Team: ['elo'],
+  Team: ['elo', 'earnings'],
   Match: ['status'],
   Player: ['xp', 'elo'],
   CompetitionToTeam: ['position', 'win', 'loss', 'draw', 'seed', 'group'],
@@ -74,6 +74,25 @@ export function matchStatUpsertBatches(rows: Array<{
   return statements;
 }
 
+// Same rows as matchPlayerLinkBatches for several matches, in match order and
+// with each match's player ids de-duplicated exactly as there.
+export function matchPlayerLinkRowBatches(
+  links: Array<{ matchId: number; playerIds: number[] }>,
+): Prisma.Sql[] {
+  const rows = links.flatMap(({ matchId, playerIds }) =>
+    [...new Set(playerIds)].map((playerId) => [matchId, playerId] as const),
+  );
+  const statements: Prisma.Sql[] = [];
+  for (let offset = 0; offset < rows.length; offset += 400) {
+    statements.push(Prisma.sql`
+      INSERT INTO "_MatchToPlayer" ("A", "B")
+      VALUES ${Prisma.join(rows.slice(offset, offset + 400).map(([matchId, id]) => Prisma.sql`(${matchId}, ${id})`))}
+      ON CONFLICT ("A", "B") DO NOTHING
+    `);
+  }
+  return statements;
+}
+
 export function matchPlayerLinkBatches(matchId: number, playerIds: number[]): Prisma.Sql[] {
   const ids = [...new Set(playerIds)];
   const statements: Prisma.Sql[] = [];
@@ -91,10 +110,13 @@ export function matchPlayerLinkBatches(matchId: number, playerIds: number[]): Pr
 // directly into the existing event rows, preserving their order and indexes.
 // One parameter per batch avoids hundreds of bound values and SQL parsing
 // repeated for each 50-event fragment of a match.
-export function matchEventInsertBatches(events: Prisma.MatchEventUncheckedCreateInput[]): Prisma.Sql[] {
+export function matchEventInsertBatches(
+  events: Prisma.MatchEventUncheckedCreateInput[],
+  batchSize = 1000,
+): Prisma.Sql[] {
   const statements: Prisma.Sql[] = [];
-  for (let offset = 0; offset < events.length; offset += 1000) {
-    const rows = events.slice(offset, offset + 1000).map((event) => {
+  for (let offset = 0; offset < events.length; offset += batchSize) {
+    const rows = events.slice(offset, offset + batchSize).map((event) => {
       const timestamp = new Date(event.timestamp).getTime();
       if (!Number.isFinite(timestamp)) throw new Error('Invalid simulated event timestamp');
       return [event.half, event.headshot ? 1 : 0, event.payload, event.result ?? null,

@@ -270,17 +270,19 @@ async function loadMatchXpContext(params: {
   awayTeam: TeamWithPlayers;
   profile?: { id?: number | null; teamId: number | null; playerId: number | null };
 }): Promise<MatchXpContext | undefined> {
-  const match = params.matchContext ?? await DatabaseClient.prisma.match.findFirst({
-    where: { id: params.matchId },
-    include: {
-      competition: {
-        include: {
-          federation: true,
-          tier: { include: { league: true } },
+  const match =
+    params.matchContext ??
+    (await DatabaseClient.prisma.match.findFirst({
+      where: { id: params.matchId },
+      include: {
+        competition: {
+          include: {
+            federation: true,
+            tier: { include: { league: true } },
+          },
         },
       },
-    },
-  });
+    }));
 
   if (!match?.competition) return undefined;
 
@@ -393,6 +395,13 @@ export async function applyMatchXpFromSim(params: {
   simulationResult: Record<number, number>;
   allowDraw: boolean;
   profile?: { id?: number | null; teamId: number | null; playerId: number | null };
+  /**
+   * When given, the XP rows are appended here instead of being written in a
+   * separate transaction. The NPC matchday batch commits them together with
+   * the match result (its matches never share a team, so no later match in the
+   * same batch reads these players).
+   */
+  collectXpUpdates?: Array<{ id: number; data: { xp: number } }>;
 }) {
   const prisma = DatabaseClient.prisma;
 
@@ -477,9 +486,16 @@ export async function applyMatchXpFromSim(params: {
 
   if (!updates.length) return;
 
+  if (params.collectXpUpdates) {
+    for (const u of updates) params.collectXpUpdates.push({ id: u.id, data: { xp: u.newXp } });
+    return;
+  }
+
   await prisma.$transaction(
-    numericUpdateBatches('Player', updates.map((u) => ({ id: u.id, data: { xp: u.newXp } })))
-      .map((statement) => prisma.$executeRaw(statement)),
+    numericUpdateBatches(
+      'Player',
+      updates.map((u) => ({ id: u.id, data: { xp: u.newXp } })),
+    ).map((statement) => prisma.$executeRaw(statement)),
   );
 }
 

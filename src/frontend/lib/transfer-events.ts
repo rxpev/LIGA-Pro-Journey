@@ -176,6 +176,8 @@ export function buildTransferEvents(players: HistoryPlayer[]): TransferEvent[] {
 }
 
 export async function loadTransferEvents(): Promise<TransferEvent[]> {
-  const players = await api.players.all<typeof historyQuery>(historyQuery);
+  // Same rows as `api.players.all(historyQuery)`, read by the backend in one
+  // joined query (this runs on every simulated day while the dashboard is open).
+  const players = await api.players.transferHistory<HistoryPlayer[]>();
   return buildTransferEvents(players);
 }

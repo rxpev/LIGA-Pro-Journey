@@ -392,6 +392,7 @@ export enum IPCRoute {
   PLAY_START = '/play/start',
   PLAYERS_ALL = '/players/all',
   PLAYERS_COUNT = '/players/count',
+  PLAYERS_TRANSFER_HISTORY = '/players/transfer-history',
   PLAYERS_FIND = '/players/find',
   PLUGINS_CHECKING = '/plugins/checking',
   PLUGINS_DOWNLOADING = '/plugins/downloading',

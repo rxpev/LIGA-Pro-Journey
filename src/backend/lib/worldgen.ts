@@ -19,6 +19,7 @@ import {
   numericUpdateBatches,
   matchStatUpsertBatches,
   matchPlayerLinkBatches,
+  matchPlayerLinkRowBatches,
   matchEventInsertBatches,
 } from './simulation-bulk-writes';
 import getLocale from './locale';
@@ -99,7 +100,10 @@ import {
   TrialSuccessResponse,
 } from './trial-contract-offer';
 import { upsertCompetitionMvp } from './competition-mvps';
-import { backfillMissingMatchPlayerGameStats } from './match-player-game-stats';
+import {
+  backfillMissingMatchPlayerGameStats,
+  invalidateMatchPlayerGameStatBackfill,
+} from './match-player-game-stats';
 import {
   evaluateUserPerformance,
   getUserPerformanceBenchEligibility,
@@ -262,6 +266,7 @@ import {
   filterNpcTransferCompatibleCandidates,
   getLowerLeaguePromotionCandidateScore,
   getNpcTransferCompatibilityScore,
+  getNpcTransferCompatibilityScoreForIdentity,
   getNpcTransferRegionIdentity,
   getNpcTransferRecruitmentPolicy,
   getNpcTransferTeamIdentity,
@@ -269,6 +274,7 @@ import {
   getUserOfferFitScore,
   isNpcTransferAffinityCountry,
   isNpcTransferCompatible,
+  isNpcTransferCompatibleForIdentity,
   isNpcTransferFederationMatch,
   isNpcTransferNationalAffinityCandidate,
   sortNpcTransferCandidatesByFit,
@@ -437,12 +443,55 @@ type MatchWriteCollector = Map<
   Parameters<typeof numericUpdateBatches>[0],
   Parameters<typeof numericUpdateBatches>[1]
 >;
+/**
+ * Row-level writes of several independent NPC matches, gathered so the batch
+ * commit sends a few multi-row statements instead of several statements per
+ * match. Rows keep match order, so auto-increment ids and row order in every
+ * table are exactly what the per-match statements produced.
+ */
+type NpcMatchBulkWrites = {
+  links: Array<{ matchId: number; playerIds: number[] }>;
+  games: Array<{ matchId: number; gameIds: number[] }>;
+  events: Array<Prisma.MatchEventUncheckedCreateInput>;
+  stats: ReturnType<typeof buildSimulatedMatchPlayerGameStats>;
+};
 type DeferredNpcMatchPersistence = {
   kind: 'deferred-npc-match-persistence';
   matchId: number;
   teamIds: number[];
-  createTransaction: (collector?: MatchWriteCollector) => Prisma.PrismaPromise<unknown>[];
+  createTransaction: (
+    collector?: MatchWriteCollector,
+    bulk?: NpcMatchBulkWrites,
+  ) => Prisma.PrismaPromise<unknown>[];
 };
+
+function createNpcMatchBulkWriteStatements(
+  bulk: NpcMatchBulkWrites,
+  client: Pick<typeof DatabaseClient.prisma, 'game' | '$executeRaw'> = DatabaseClient.prisma,
+): Prisma.PrismaPromise<unknown>[] {
+  const statements: Prisma.PrismaPromise<unknown>[] = [];
+  statements.push(
+    ...matchPlayerLinkRowBatches(bulk.links).map((statement) => client.$executeRaw(statement)),
+  );
+  const games = bulk.games.filter((entry) => entry.gameIds.length);
+  if (games.length) {
+    statements.push(
+      client.game.updateMany({
+        where: {
+          OR: games.map((entry) => ({ id: { in: entry.gameIds }, matchId: entry.matchId })),
+        },
+        data: { status: Constants.MatchStatus.COMPLETED },
+      }),
+    );
+  }
+  statements.push(
+    ...matchEventInsertBatches(bulk.events, 4000).map((statement) => client.$executeRaw(statement)),
+  );
+  statements.push(
+    ...matchStatUpsertBatches(bulk.stats).map((statement) => client.$executeRaw(statement)),
+  );
+  return statements;
+}
 
 function isDeferredNpcMatchPersistence(value: unknown): value is DeferredNpcMatchPersistence {
   return (
@@ -1848,6 +1897,8 @@ export async function repairLegacyBackfillSimulatedLineups() {
         ...createSimulatedMatchEventBatches(simulatedStats.events),
         ...createSimulatedMatchPlayerGameStatUpserts(simulatedStats.events),
       ]);
+      // Summary rows were deleted above; the next stats backfill must rescan.
+      invalidateMatchPlayerGameStatBackfill();
 
       repaired += 1;
     }
@@ -3217,6 +3268,48 @@ export async function distributePrizePool(
   });
 
   const seededById = new Map(seededCompetitors.map((item) => [item.id, item]));
+
+  // Fast path: two multi-row statements instead of one nested update (several
+  // engine round-trips) per competitor. It writes the same values: earnings
+  // are incremented in SQL exactly like Prisma's `increment`, Elo is set to
+  // the same computed value. Anything unusual (missing team, a team listed
+  // twice, a non-integer prize) keeps the original per-competitor path so its
+  // behaviour, including its errors, is unchanged.
+  const teamIds = winners.map(([id]) => seededById.get(id)?.team?.id);
+  const canBatch =
+    teamIds.every((teamId) => teamId != null) &&
+    new Set(teamIds).size === teamIds.length &&
+    winners.every(([, prizeMoney]) => Number.isInteger(prizeMoney));
+  if (canBatch) {
+    const rows = winners.map(([id, prizeMoney, placement]) => {
+      const seeded = seededById.get(id)!;
+      const currentElo = seeded.team!.elo ?? 1000;
+      const tournamentDelta = Util.getTournamentPlacementRankingDelta({
+        currentElo,
+        placement,
+        totalTeams: tournament.competitors.length,
+        tierSlug: competition.tier.slug,
+        leagueSlug: competition.tier.league?.slug,
+        competitionFederationId: competition.federationId,
+      });
+      return {
+        teamId: seeded.team!.id,
+        prizeMoney,
+        elo: Util.clampElo(currentElo + tournamentDelta),
+      };
+    });
+    return DatabaseClient.prisma.$transaction([
+      ...numericUpdateBatches(
+        'Team',
+        rows.map((row) => ({ id: row.teamId, data: { earnings: row.prizeMoney } })),
+        true,
+      ).map((statement) => DatabaseClient.prisma.$executeRaw(statement)),
+      ...numericUpdateBatches(
+        'Team',
+        rows.map((row) => ({ id: row.teamId, data: { elo: row.elo } })),
+      ).map((statement) => DatabaseClient.prisma.$executeRaw(statement)),
+    ]);
+  }
 
   const transaction = winners.map(([id, prizeMoney, placement]) => {
     const seeded = seededById.get(id);
@@ -13210,7 +13303,10 @@ function findNpcBenchMarketVictim(team: NpcTransferTeam, incoming: any) {
 function prepareNpcBenchMarketBuyer(team: NpcTransferTeam) {
   // The market already uses one immutable buyer snapshot for the whole pass.
   // Index and sort its eligible starters once, preserving the old XP/id order.
+  // The buyer's recruitment identity is a pure function of that snapshot, so
+  // resolve it once instead of for every candidate comparison.
   const healthy = ensureTeamFloorAndSniper({ players: team.players as any });
+  const identity = getNpcTransferTeamIdentity(team);
   const byRole = new Map<string, typeof team.players>();
   const victimFit = new Map<number, number>();
   if (healthy) {
@@ -13220,7 +13316,7 @@ function prepareNpcBenchMarketBuyer(team: NpcTransferTeam) {
       const players = byRole.get(role) ?? [];
       players.push(player);
       byRole.set(role, players);
-      victimFit.set(player.id, getNpcTransferCompatibilityScore(team, player));
+      victimFit.set(player.id, getNpcTransferCompatibilityScoreForIdentity(team, player, identity));
     }
     for (const players of byRole.values()) {
       players.sort((a, b) => (a.xp ?? 0) - (b.xp ?? 0) || a.id - b.id);
@@ -13229,11 +13325,14 @@ function prepareNpcBenchMarketBuyer(team: NpcTransferTeam) {
   const tolerance = getNationalReplacementXpTolerance(team);
   return {
     team,
+    identity,
     findVictim(incoming: NpcTransferTeam['players'][number]) {
       const players = byRole.get(normalizeRole(incoming.role));
-      if (!players?.length || !isNpcTransferCompatible(team, incoming)) return null;
+      if (!players?.length || !isNpcTransferCompatibleForIdentity(team, incoming, identity)) {
+        return null;
+      }
       const incomingXp = incoming.xp ?? 0;
-      const incomingFit = getNpcTransferCompatibilityScore(team, incoming);
+      const incomingFit = getNpcTransferCompatibilityScoreForIdentity(team, incoming, identity);
       return (
         players.find((victim) => {
           const xp = victim.xp ?? 0;
@@ -13501,7 +13600,11 @@ async function processLongBenchedNpcMarket(now: Date, options: NpcBenchMarketOpt
     const structuralMatches = preparedBuyers
       .filter(({ team }) => team.id !== seller.id)
       .filter(({ team }) => (team.tier ?? 0) >= tierFloor)
-      .map((prepared) => ({ buyer: prepared.team, victim: prepared.findVictim(player) }))
+      .map((prepared) => ({
+        buyer: prepared.team,
+        identity: prepared.identity,
+        victim: prepared.findVictim(player),
+      }))
       .filter((match) => Boolean(match.victim))
       .map((match) => {
         const victim = match.victim!;
@@ -13509,7 +13612,11 @@ async function processLongBenchedNpcMarket(now: Date, options: NpcBenchMarketOpt
         const sameFederation =
           match.buyer.competitionFederationId != null &&
           match.buyer.competitionFederationId === seller.competitionFederationId;
-        const compatibility = getNpcTransferCompatibilityScore(match.buyer, player);
+        const compatibility = getNpcTransferCompatibilityScoreForIdentity(
+          match.buyer,
+          player,
+          match.identity,
+        );
         return {
           buyer: match.buyer,
           victim,
@@ -17078,7 +17185,11 @@ export async function onMatchdayNPC(
   ];
 
   phase('match-simulation');
+  // Deferred (batched) NPC matches commit their XP with the match result.
+  const deferredXpUpdates: Array<{ id: number; data: { xp: number } }> | undefined =
+    options.deferPersistence ? [] : undefined;
   await XpEconomy.applyMatchXpFromSim({
+    collectXpUpdates: deferredXpUpdates,
     matchContext: match,
     matchId: match.id,
     homeTeam: home.team,
@@ -17099,6 +17210,7 @@ export async function onMatchdayNPC(
   const buildWrites = (
     client: Pick<typeof DatabaseClient.prisma, 'team' | 'match' | 'game' | '$executeRaw'>,
     collector?: MatchWriteCollector,
+    bulk?: NpcMatchBulkWrites,
   ) => {
     const numericWrites = (
       table: Parameters<typeof numericUpdateBatches>[0],
@@ -17110,7 +17222,10 @@ export async function onMatchdayNPC(
       }
       return numericUpdateBatches(table, rows).map((statement) => client.$executeRaw(statement));
     };
-    const transaction: Prisma.PrismaPromise<unknown>[] = collector
+    const transaction: Prisma.PrismaPromise<unknown>[] = [
+      ...(deferredXpUpdates?.length ? numericWrites('Player', deferredXpUpdates) : []),
+    ];
+    transaction.push(...(collector
       ? [
           ...numericWrites(
             'Team',
@@ -17142,7 +17257,7 @@ export async function onMatchdayNPC(
               status: Constants.MatchStatus.COMPLETED,
             },
           }),
-        ];
+        ]));
 
     transaction.push(
       ...numericWrites(
@@ -17157,19 +17272,27 @@ export async function onMatchdayNPC(
       ),
     );
     if (simulateNpcMatchStats) {
-      transaction.push(
-        ...matchPlayerLinkBatches(match.id, simulatedStats.playerIds).map((statement) =>
-          client.$executeRaw(statement),
-        ),
-      );
+      if (bulk) {
+        bulk.links.push({ matchId: match.id, playerIds: simulatedStats.playerIds });
+      } else {
+        transaction.push(
+          ...matchPlayerLinkBatches(match.id, simulatedStats.playerIds).map((statement) =>
+            client.$executeRaw(statement),
+          ),
+        );
+      }
     }
     if (simulateNpcMatchStats && simulatedMaps.length) {
-      transaction.push(
-        client.game.updateMany({
-          where: { id: { in: simulatedMaps.map(({ game }) => game.id) }, matchId: match.id },
-          data: { status: Constants.MatchStatus.COMPLETED },
-        }),
-      );
+      if (bulk) {
+        bulk.games.push({ matchId: match.id, gameIds: simulatedMaps.map(({ game }) => game.id) });
+      } else {
+        transaction.push(
+          client.game.updateMany({
+            where: { id: { in: simulatedMaps.map(({ game }) => game.id) }, matchId: match.id },
+            data: { status: Constants.MatchStatus.COMPLETED },
+          }),
+        );
+      }
       transaction.push(
         ...numericWrites(
           'GameToTeam',
@@ -17187,6 +17310,13 @@ export async function onMatchdayNPC(
     }
 
     const scoresEnd = transaction.length;
+    if (bulk) {
+      for (const event of simulatedStats.events) bulk.events.push(event);
+      for (const row of buildSimulatedMatchPlayerGameStats(simulatedStats.events)) {
+        bulk.stats.push(row);
+      }
+      return { transaction, scoresEnd, eventsEnd: transaction.length };
+    }
     transaction.push(...createSimulatedMatchEventBatches(simulatedStats.events, client));
     const eventsEnd = transaction.length;
     transaction.push(...createSimulatedMatchPlayerGameStatUpserts(simulatedStats.events, client));
@@ -17202,7 +17332,8 @@ export async function onMatchdayNPC(
       teamIds: match.competitors.flatMap((competitor) =>
         competitor.teamId == null ? [] : [competitor.teamId],
       ),
-      createTransaction: (collector) => buildWrites(DatabaseClient.prisma, collector).transaction,
+      createTransaction: (collector, bulk) =>
+        buildWrites(DatabaseClient.prisma, collector, bulk).transaction,
     };
     phase('match-build-writes');
     return deferred;
@@ -17327,14 +17458,22 @@ export async function onMatchdayNPCBatch(
         // Teams are disjoint within this segment. Collect numeric writes across
         // matches while retaining event insertion order and the existing atomic
         // 25-match boundary. Dependent matches still read after this commit.
+        // Event, statistic, lineup-link and map-status rows are gathered the
+        // same way and written with a handful of multi-row statements, in match
+        // order, instead of several statements per match.
         const collector: MatchWriteCollector = new Map();
-        const writes = persistenceBatch.flatMap((match) => match.createTransaction(collector));
+        const bulk: NpcMatchBulkWrites = { links: [], games: [], events: [], stats: [] };
+        const writes = persistenceBatch.flatMap((match) => match.createTransaction(collector, bulk));
         const numericWrites = [...collector].flatMap(([table, rows]) =>
           numericUpdateBatches(table, rows).map((statement) =>
             DatabaseClient.prisma.$executeRaw(statement),
           ),
         );
-        await DatabaseClient.prisma.$transaction([...numericWrites, ...writes]);
+        await DatabaseClient.prisma.$transaction([
+          ...numericWrites,
+          ...writes,
+          ...createNpcMatchBulkWriteStatements(bulk),
+        ]);
       } catch (error) {
         // The batch is atomic. Retry match-by-match so a malformed/stale row
         // keeps the former failure isolation rather than blocking unrelated

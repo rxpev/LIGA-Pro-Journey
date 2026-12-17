@@ -8225,6 +8225,57 @@ export async function createNpcRetirementItem(args: { playerId: number; publishe
   return item || null;
 }
 
+/**
+ * Lightweight view of today's completed matches. Each daily loader below runs
+ * a deep include (competition standings, rosters, maps) and most days have no
+ * match for most event types. A loader whose filter matches none of these rows
+ * returns an empty list, so it can be skipped without changing any article.
+ */
+async function getCompletedMatchProbe(date: Date) {
+  return DatabaseClient.prisma.match.findMany({
+    select: {
+      id: true,
+      date: true,
+      competitionId: true,
+      competition: {
+        select: {
+          status: true,
+          tier: { select: { slug: true } },
+          federation: { select: { slug: true } },
+        },
+      },
+    },
+    where: {
+      date: { gte: startOfDay(date), lte: endOfDay(date) },
+      matchType: { not: 'FACEIT_PUG' },
+      status: Constants.MatchStatus.COMPLETED,
+    },
+  });
+}
+
+/** Statuses of this season's competitions that gate the season-level stories. */
+async function getSeasonStoryCompetitionStatuses(season: number) {
+  return DatabaseClient.prisma.competition.findMany({
+    select: {
+      status: true,
+      tier: { select: { slug: true } },
+      federation: { select: { slug: true } },
+    },
+    where: {
+      season,
+      tier: {
+        slug: {
+          in: [
+            Constants.TierSlug.LEAGUE_ADVANCED_PLAYOFFS,
+            ...RMR_OPEN_QUALIFIER_SLUGS,
+            ...RMR_TIER_SLUGS,
+          ],
+        },
+      },
+    },
+  });
+}
+
 export async function generateAutomaticItems(date?: Date) {
   const profile = await DatabaseClient.prisma.profile.findFirst();
 
@@ -8233,25 +8284,7 @@ export async function generateAutomaticItems(date?: Date) {
   }
 
   const publishedAt = date || profile?.date || new Date();
-  const topTeamIds = await getTopTeamIds();
-  // Both rankings use the same Elo/id ordering within this generation pass.
-  const topFiveTeamIds = new Set([...topTeamIds].slice(0, 5));
-  const transferShortTeamIds = await getTransferShortTeamIds();
   const includeStatistics = Boolean(profile?.simulateNpcMatchStats);
-  const completedMatches = await getRecentCompletedMatches(publishedAt);
-  // Keep BLAST coverage independent of the general 100-match daily cap: busy
-  // league days must not silently omit one of the event's completed matches.
-  const completedBlastFinalsMatches = await getCompletedBlastFinalsMatches(publishedAt);
-  // IEM group coverage spans two separate competition records and later moves
-  // into a third playoff record, so load the event stages independently too.
-  const completedIemEventMatches = await getCompletedIemEventMatches(publishedAt);
-  const completedFinalOnlyEventMatches = await getCompletedFinalOnlyEventMatches(publishedAt);
-  const completedMajorStageMatches = await getCompletedMajorStageMatches(publishedAt);
-  const completedRmrMatches = await getCompletedRmrMatches(publishedAt);
-  const completedEslProLeagueMatches = await getCompletedEslProLeagueMatches(publishedAt);
-
-  const transfers = await getCompletedTransfersForNews();
-  const allMvps = includeStatistics ? await findCompetitionMvps({}) : [];
   // Existing articles are immutable: createDrafts already discards these
   // keys. Avoid reconstructing their statistics, graphics and prose first.
   // Keep the complete transfer/MVP arrays for unpublished stories' context.
@@ -8265,6 +8298,90 @@ export async function generateAutomaticItems(date?: Date) {
     select: { eventKey: true },
   });
   const publishedKeys = new Set(existingItems.map((item) => item.eventKey));
+
+  // Generation is read-only until createDrafts, so the order of these reads
+  // does not matter. The transfer window below is the exact one loaded by
+  // getCompletedTransfersForNews (same filter, order and limit). When every
+  // transfer in it already has its article, no transfer draft can be built and
+  // the roster-heavy load plus both team rankings (used only by transfer
+  // drafts) are skipped.
+  const transferWindow = await DatabaseClient.prisma.transfer.findMany({
+    select: { id: true },
+    orderBy: [{ id: 'desc' }],
+    take: 40,
+    where: {
+      status: {
+        in: [
+          Constants.TransferStatus.TEAM_ACCEPTED,
+          Constants.TransferStatus.PLAYER_ACCEPTED,
+          Constants.TransferStatus.EXPIRED,
+        ],
+      },
+    },
+  });
+  const hasUnpublishedTransfer = transferWindow.some(
+    (transfer) => !publishedKeys.has(`${AUTO_EVENT_PREFIX}:transfer:${transfer.id}`),
+  );
+  const topTeamIds = hasUnpublishedTransfer ? await getTopTeamIds() : new Set<number>();
+  // Both rankings use the same Elo/id ordering within this generation pass.
+  const topFiveTeamIds = new Set([...topTeamIds].slice(0, 5));
+  const transferShortTeamIds = hasUnpublishedTransfer
+    ? await getTransferShortTeamIds()
+    : new Set<number>();
+
+  const probe = await getCompletedMatchProbe(publishedAt);
+  const probeHasTier = (slugs: readonly string[], requireCompletedCompetition = false) =>
+    probe.some(
+      (match) =>
+        !!match.competition &&
+        slugs.includes(match.competition.tier.slug) &&
+        (!requireCompletedCompetition ||
+          match.competition.status === Constants.CompetitionStatus.COMPLETED),
+    );
+  // getRecentCompletedMatches only feeds the ESEA Main Europe winner story.
+  // Mirror its ordering and 100-match cap, then load it only if one of those
+  // matches passes that story's competition checks.
+  const recentProbe = probe
+    .filter((match) => match.competitionId != null)
+    .sort((a, b) => b.date.getTime() - a.date.getTime() || b.id - a.id)
+    .slice(0, 100);
+  const mayHaveEseaMainWinner = recentProbe.some(
+    (match) =>
+      match.competition?.status === Constants.CompetitionStatus.COMPLETED &&
+      match.competition.tier.slug === Constants.TierSlug.LEAGUE_MAIN_PLAYOFFS &&
+      match.competition.federation?.slug === Constants.FederationSlug.ESPORTS_EUROPA,
+  );
+  const completedMatches = mayHaveEseaMainWinner
+    ? await getRecentCompletedMatches(publishedAt)
+    : [];
+  // Keep BLAST coverage independent of the general 100-match daily cap: busy
+  // league days must not silently omit one of the event's completed matches.
+  const completedBlastFinalsMatches = probeHasTier([Constants.TierSlug.BLAST_FINALS])
+    ? await getCompletedBlastFinalsMatches(publishedAt)
+    : [];
+  // IEM group coverage spans two separate competition records and later moves
+  // into a third playoff record, so load the event stages independently too.
+  const completedIemEventMatches = probeHasTier(IEM_DAILY_TIER_SLUGS)
+    ? await getCompletedIemEventMatches(publishedAt)
+    : [];
+  const completedFinalOnlyEventMatches = probeHasTier(FINAL_ONLY_EVENT_TIER_SLUGS, true)
+    ? await getCompletedFinalOnlyEventMatches(publishedAt)
+    : [];
+  const completedMajorStageMatches = probeHasTier(MAJOR_STAGE_TIER_SLUGS)
+    ? await getCompletedMajorStageMatches(publishedAt)
+    : [];
+  const completedRmrMatches = probeHasTier(RMR_DAILY_TIER_SLUGS)
+    ? await getCompletedRmrMatches(publishedAt)
+    : [];
+  const completedEslProLeagueMatches = probeHasTier([
+    Constants.TierSlug.LEAGUE_PRO,
+    Constants.TierSlug.LEAGUE_PRO_PLAYOFFS,
+  ])
+    ? await getCompletedEslProLeagueMatches(publishedAt)
+    : [];
+
+  const transfers = hasUnpublishedTransfer ? await getCompletedTransfersForNews() : [];
+  const allMvps = includeStatistics ? await findCompetitionMvps({}) : [];
   const mvpSeeds = includeStatistics
     ? await getCompetitionMvpSeedsForNews(
         publishedAt,
@@ -8314,18 +8431,51 @@ export async function generateAutomaticItems(date?: Date) {
     completedEslProLeagueMatches,
     publishedAt,
   );
-  const eseaAdvancedConcludedDraft = await buildEseaAdvancedConcludedDraft(
-    profile.season || 0,
-    publishedAt,
+  // Season-level stories are published once per season. Skip rebuilding one
+  // whose article already exists (createDrafts would discard it), and skip it
+  // before its source competitions are complete (the builder returns null).
+  const season = profile.season || 0;
+  const seasonStoryKeys = {
+    eseaAdvanced: `${AUTO_EVENT_PREFIX}:esea-advanced-concluded:${season}`,
+    rmrOpenQualifiers: `${AUTO_EVENT_PREFIX}:rmr-open-qualifiers-concluded:${season}`,
+    majorTeamList: `${AUTO_EVENT_PREFIX}:major-team-list-finalized:${season}`,
+  };
+  const publishedSeasonStoryKeys = new Set(
+    (
+      await DatabaseClient.prisma.newsItem.findMany({
+        select: { eventKey: true },
+        where: { eventKey: { in: Object.values(seasonStoryKeys) } },
+      })
+    ).map((item) => item.eventKey),
   );
-  const rmrOpenQualifiersConcludedDraft = await buildRmrOpenQualifiersConcludedDraft(
-    profile.season || 0,
-    publishedAt,
-  );
-  const majorTeamListFinalizedDraft = await buildMajorTeamListFinalizedDraft(
-    profile.season || 0,
-    publishedAt,
-  );
+  const seasonCompetitions = await getSeasonStoryCompetitionStatuses(season);
+  const hasCompletedSeasonCompetition = (tierSlug: string, federationSlug?: string) =>
+    seasonCompetitions.some(
+      (competition) =>
+        competition.tier.slug === tierSlug &&
+        (!federationSlug || competition.federation?.slug === federationSlug) &&
+        competition.status === Constants.CompetitionStatus.COMPLETED,
+    );
+  const eseaAdvancedConcludedDraft =
+    !publishedSeasonStoryKeys.has(seasonStoryKeys.eseaAdvanced) &&
+    ESEA_ADVANCED_PROMOTION_SLOTS.every((region) =>
+      hasCompletedSeasonCompetition(
+        Constants.TierSlug.LEAGUE_ADVANCED_PLAYOFFS,
+        region.federationSlug,
+      ),
+    )
+      ? await buildEseaAdvancedConcludedDraft(season, publishedAt)
+      : null;
+  const rmrOpenQualifiersConcludedDraft =
+    !publishedSeasonStoryKeys.has(seasonStoryKeys.rmrOpenQualifiers) &&
+    RMR_OPEN_QUALIFIER_SLUGS.every((slug) => hasCompletedSeasonCompetition(slug))
+      ? await buildRmrOpenQualifiersConcludedDraft(season, publishedAt)
+      : null;
+  const majorTeamListFinalizedDraft =
+    !publishedSeasonStoryKeys.has(seasonStoryKeys.majorTeamList) &&
+    RMR_TIER_SLUGS.every((slug) => hasCompletedSeasonCompetition(slug))
+      ? await buildMajorTeamListFinalizedDraft(season, publishedAt)
+      : null;
 
   return createDrafts(
     [
