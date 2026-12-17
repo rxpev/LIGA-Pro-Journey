@@ -383,6 +383,7 @@ export enum IPCRoute {
   NEWS_CLEAR_TEST = '/news/clear-test',
   NEWS_GENERATE_TEST = '/news/generate-test',
   NEWS_ITEMS_UPDATED = '/news/items-updated',
+  NEWS_REVEAL_TOP_PLAYER = '/news/reveal-top-player',
   NEWS_UPDATE_MANY = '/news/update/many',
   PLAY_EXHIBITION = '/play/exhibition',
   PLAY_EXHIBITION_FEDERATIONS = '/play/exhibition/federations',

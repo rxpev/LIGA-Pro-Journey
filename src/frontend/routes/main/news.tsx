@@ -12,6 +12,15 @@ import { cx } from '@liga/frontend/lib';
 import { useFormatAppDate } from '@liga/frontend/hooks/use-FormatAppDate';
 import { Pagination } from '@liga/frontend/components';
 import { getTop20Year, Top20Medal } from '@liga/frontend/components/top20-medal';
+import {
+  getHiddenTop20PlayerIds,
+  getNewsSummary,
+  isRedactedHref,
+  isTop20RankHidden,
+  RedactedPlayer,
+  redactHiddenPlayers,
+  Top20Reveal,
+} from '@liga/frontend/components/top20-reveal';
 import { FaBolt, FaClock, FaNewspaper, FaStar } from 'react-icons/fa';
 import Postgame from '../modal/postgame';
 import {
@@ -922,7 +931,7 @@ function NewsSidebarArticle(props: {
       </header>
       <footer>
         <p className="line-clamp-2 pt-2 text-sm opacity-70">
-          {Util.stripMarkdownLinks(props.item.summary)}
+          {Util.stripMarkdownLinks(getNewsSummary(props.item))}
         </p>
       </footer>
     </article>
@@ -1263,6 +1272,7 @@ function NewsBody(props: { body: string; headline: string; item?: NewsItem }) {
   const payload = props.item ? parsePayload(props.item) : {};
   const topPlayerRanking = asTopPlayerRanking(payload.ranking);
   const rankingTeams = topPlayerRanking.length ? asRelatedTeams(payload.relatedTeams) : [];
+  const hiddenPlayerIds = getHiddenTop20PlayerIds(props.item);
   const payloadCompetitionId =
     typeof payload.competitionId === 'number' ? payload.competitionId : null;
   const headlineTournamentName = getHeadlineTournamentName(props.headline);
@@ -1306,8 +1316,20 @@ function NewsBody(props: { body: string; headline: string; item?: NewsItem }) {
     acc.push(line);
     return acc;
   }, []);
+  // Count down to No. 1. Older editions are stored from 1 to 20, so reorder on display.
+  const cardPattern = /^::top-player-ranking\{rank=(\d+)\}$/;
+  const countdown = blocks
+    .filter((block) => cardPattern.test(block))
+    .sort((a, b) => Number(b.match(cardPattern)[1]) - Number(a.match(cardPattern)[1]));
+  const orderedBlocks = blocks.map((block) =>
+    cardPattern.test(block) ? countdown.shift() : block,
+  );
   const markdownComponents: Components = {
     a: ({ href, children }) => {
+      if (isRedactedHref(href)) {
+        return <RedactedPlayer />;
+      }
+
       const playerPathId = href?.match(/^\/players\/(\d+)$/)?.[1];
       const teamPathId = href?.match(/^\/teams\/(\d+)$/)?.[1];
       const isPlayerHref =
@@ -1421,7 +1443,7 @@ function NewsBody(props: { body: string; headline: string; item?: NewsItem }) {
 
   return (
     <div className="space-y-2.5 text-[15px] leading-6">
-      {blocks
+      {orderedBlocks
         .filter((block) => block.trim())
         .map((block, index) => {
           const blockLines = block.split('\n');
@@ -1440,11 +1462,12 @@ function NewsBody(props: { body: string; headline: string; item?: NewsItem }) {
               entry.teamId != null ? team.id === entry.teamId : team.name === entry.teamName,
             );
 
-            return (
-              <article
-                key={`${index}__top_player_ranking`}
-                className="border-base-content/10 bg-base-100/40 relative grid grid-cols-[7.5rem_1fr] gap-4 border p-3"
-              >
+            // A card never redacts its own player.
+            const hiddenOthers = new Set(hiddenPlayerIds);
+            hiddenOthers.delete(entry.playerId);
+
+            const card = (
+              <article className="border-base-content/10 bg-base-100/40 relative grid grid-cols-[7.5rem_1fr] gap-4 border p-3">
                 {team?.blazon && (
                   <img
                     src={team.blazon}
@@ -1510,11 +1533,25 @@ function NewsBody(props: { body: string; headline: string; item?: NewsItem }) {
                       components={blockMarkdownComponents}
                       transformLinkUri={preserveMarkdownUri}
                     >
-                      {normalizeBodyMarkdown(entry.analysis || '')}
+                      {redactHiddenPlayers(
+                        normalizeBodyMarkdown(entry.analysis || ''),
+                        hiddenOthers,
+                      )}
                     </ReactMarkdown>
                   </div>
                 </section>
               </article>
+            );
+
+            return (
+              <Top20Reveal
+                key={`${props.item.id}__top_player_ranking_${rank}`}
+                rank={rank}
+                hidden={isTop20RankHidden(props.item, rank)}
+                onReveal={() => api.news.revealTopPlayer(props.item.id, rank)}
+              >
+                {card}
+              </Top20Reveal>
             );
           }
 
@@ -1778,7 +1815,10 @@ function RelatedLinks(props: { item: NewsItem }) {
   }, [fallbackPlayerIds.join(',')]);
 
   const teams = [...payloadTeams, ...resolvedTeams];
-  const players = [...payloadPlayers, ...resolvedPlayers];
+  const hiddenPlayerIds = getHiddenTop20PlayerIds(props.item);
+  const players = [...payloadPlayers, ...resolvedPlayers].filter(
+    (player) => !hiddenPlayerIds.has(player.id),
+  );
 
   if (!teams.length && !players.length) {
     return null;
@@ -2155,7 +2195,7 @@ export default function () {
                       )}
                     </h1>
                     <p className="max-w-4xl text-base opacity-70">
-                      {Util.stripMarkdownLinks(selected.summary)}
+                      {Util.stripMarkdownLinks(getNewsSummary(selected))}
                     </p>
                   </div>
                 </div>

@@ -19,6 +19,7 @@ import { calendarAdvance, playErrorUpdate } from '@liga/frontend/redux/actions';
 import type { PlayingStatus } from '@liga/frontend/redux/state';
 import { useAudio, useFormatAppShortDate, useTranslation } from '@liga/frontend/hooks';
 import { Standings, Image, Historial } from '@liga/frontend/components';
+import { isTop20RankHidden } from '@liga/frontend/components/top20-reveal';
 import faceitLevel1 from '../../assets/faceit/levels_large/1.png';
 import faceitLevel2 from '../../assets/faceit/levels_large/2.png';
 import faceitLevel3 from '../../assets/faceit/levels_large/3.png';
@@ -312,9 +313,13 @@ function getDashboardNewsDisplay(item: DashboardNewsItem) {
     // A malformed story still displays its headline.
   }
 
+  // The Top 20 image is the winner's portrait.
+  const hidesWinner = isTop20RankHidden(item, 1);
+
   return {
     flagCode: typeof payload.flagCode === 'string' ? payload.flagCode.toLowerCase() : null,
     image:
+      (hidesWinner ? 'resources://avatars/empty.png' : null) ||
       (typeof payload.dashboardThumbnail === 'string'
         ? payload.dashboardThumbnail
         : item.eventKey.startsWith('auto-news:blast-finals-daily:')

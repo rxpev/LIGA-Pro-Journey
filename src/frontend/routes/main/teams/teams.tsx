@@ -24,6 +24,7 @@ import {
 import { getTeamsTierLabel } from './labels';
 import { Chart } from 'chart.js/auto';
 import { useViewState } from '@liga/frontend/hooks/view-history';
+import { getNewsSummary } from '@liga/frontend/components/top20-reveal';
 
 /** @enum */
 enum TabIdentifier {
@@ -393,7 +394,7 @@ function TeamNewsList(props: {
             </header>
             <footer>
               <p className="line-clamp-2 pt-2 text-sm opacity-70">
-                {Util.stripMarkdownLinks(item.summary)}
+                {Util.stripMarkdownLinks(getNewsSummary(item))}
               </p>
             </footer>
           </article>

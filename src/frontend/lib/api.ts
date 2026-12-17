@@ -615,6 +615,8 @@ export default {
       ipcRenderer.invoke(Constants.IPCRoute.NEWS_GENERATE_TEST) as Promise<
         Array<Prisma.NewsItemGetPayload<unknown>>
       >,
+    revealTopPlayer: (id: number, rank: number) =>
+      ipcRenderer.invoke(Constants.IPCRoute.NEWS_REVEAL_TOP_PLAYER, id, rank) as Promise<void>,
     updateMany: (query: Prisma.NewsItemUpdateManyArgs) =>
       ipcRenderer.invoke(Constants.IPCRoute.NEWS_UPDATE_MANY, query) as Promise<
         Array<Prisma.NewsItemGetPayload<unknown>>

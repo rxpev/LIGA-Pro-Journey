@@ -88,12 +88,36 @@ async function markTopFiveTransferStories<
   });
 }
 
+async function revealTopPlayer(id: number, rank: number) {
+  const item = await DatabaseClient.prisma.newsItem.findUnique({ where: { id } });
+  if (!item?.payload) return;
+
+  const payload = JSON.parse(item.payload) as Record<string, unknown>;
+  const revealed = Array.isArray(payload.revealedRanks) ? payload.revealedRanks : [];
+
+  await DatabaseClient.prisma.newsItem.update({
+    where: { id },
+    data: {
+      payload: JSON.stringify({ ...payload, revealedRanks: [...new Set([...revealed, rank])] }),
+    },
+  });
+  notifyNewsItemsUpdated();
+}
+
 /**
  * Register the IPC event handlers.
  *
  * @function
  */
 export default function () {
+  // Reveals run one at a time so that quick clicks don't overwrite each other.
+  let revealQueue: Promise<unknown> = Promise.resolve();
+  ipcMain.handle(Constants.IPCRoute.NEWS_REVEAL_TOP_PLAYER, (_, id: number, rank: number) => {
+    const reveal = revealQueue.then(() => revealTopPlayer(id, rank));
+    revealQueue = reveal.catch((): void => undefined);
+    return reveal;
+  });
+
   ipcMain.handle(Constants.IPCRoute.NEWS_ALL, async (_, query?: Prisma.NewsItemFindManyArgs) =>
     markTopFiveTransferStories(
       await DatabaseClient.prisma.newsItem.findMany(query || News.getDefaultNewsQuery()),
