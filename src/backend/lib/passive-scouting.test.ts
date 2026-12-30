@@ -12,6 +12,7 @@ import {
   summarizeOfficialScoutingMaps,
   hasMinimumOfficialScoutingEvidence,
   hasOfficialScoutingCapacity,
+  resolveOfficialScoutingMarket,
   OfficialScoutingEvidence,
 } from './passive-scouting';
 
@@ -308,6 +309,136 @@ assert.ok(
       attention: 0.5,
       permanentStints: 0,
     }),
+);
+
+// --- Which divisions can scout the player ---------------------------------
+const [OPEN, INTERMEDIATE, MAIN, ADVANCED, PRO] = Constants.Prestige.map((_, index) => index);
+const marketNow = new Date('2026-06-01T00:00:00.000Z');
+const noMainRegion = Constants.LeagueTierDisabledByFederation[Constants.FederationSlug.ESPORTS_ASIA];
+let nextMatchId = 1000;
+function createMaps(tierSlug: TierSlug, count: number, rating = 1.1) {
+  const tierPrestige = getOfficialScoutingTierMultiplier(tierSlug);
+  const competitionPrestige = getOfficialScoutingCompetitionPrestige(tierSlug, '');
+  return Array.from({ length: count }, (_, index) => ({
+    matchId: nextMatchId++,
+    date: new Date(marketNow.getTime() - (index + 1) * 3 * 86_400_000),
+    rating,
+    tierPrestige,
+    competitionPrestige,
+    eventPrestige: tierPrestige * competitionPrestige,
+    lan: false,
+  }));
+}
+function resolveMarket(
+  peakTier: number | null,
+  rows: ReturnType<typeof createMaps>,
+  options: { disabledTiers?: TierSlug[]; majorWinner?: boolean } = {},
+) {
+  const majorWinner = options.majorWinner ?? false;
+  return resolveOfficialScoutingMarket({
+    rows,
+    level: getPassiveCareerLevel({
+      permanentStints: peakTier == null ? 0 : 1,
+      peakTier,
+      majorWinner,
+      prestige: Constants.Prestige,
+    }),
+    disabledTiers: options.disabledTiers ?? [],
+    now: marketNow,
+    promotionCount: 0,
+    titleReputation: 0,
+    majorWinner,
+  });
+}
+function assertMarket(
+  market: ReturnType<typeof resolveMarket>,
+  expectedTiers: number[],
+  message: string,
+) {
+  assert.deepEqual(Object.keys(market.tierWeights).map(Number), expectedTiers, message);
+  const { weeklyChance } = getOfficialScoutingPlan({
+    evidence: market.evidence,
+    quality: market.quality,
+    transferListed: false,
+  });
+  assert.ok(weeklyChance > 0, `${message}: chance must be above zero`);
+  expectedTiers.forEach((tier) => assert.ok(market.evidenceByTier[tier], message));
+}
+
+// League play alone reaches the next division, judged on a reduced rating.
+const openMarket = resolveMarket(OPEN, createMaps(TierSlug.LEAGUE_OPEN, 14));
+assertMarket(openMarket, [OPEN, INTERMEDIATE], 'Open league play');
+assert.equal(openMarket.evidenceTierIdx, OPEN, 'Own-level maps set the weekly chance');
+assert.ok(Math.abs(openMarket.evidenceByTier[OPEN].rating! - 1.1) < 1e-9);
+assert.ok(Math.abs(openMarket.evidenceByTier[INTERMEDIATE].rating! - 0.99) < 1e-9);
+assertMarket(
+  resolveMarket(MAIN, createMaps(TierSlug.LEAGUE_MAIN, 14)),
+  [INTERMEDIATE, MAIN, ADVANCED],
+  'Main league play',
+);
+assertMarket(
+  resolveMarket(ADVANCED, createMaps(TierSlug.LEAGUE_ADVANCED, 14)),
+  [MAIN, ADVANCED, PRO],
+  'Advanced league play',
+);
+
+// Career drops that previously blocked every offer.
+assertMarket(
+  resolveMarket(MAIN, createMaps(TierSlug.LEAGUE_OPEN, 14)),
+  [INTERMEDIATE],
+  'Peak Main, now in Open',
+);
+assertMarket(
+  resolveMarket(ADVANCED, createMaps(TierSlug.LEAGUE_INTERMEDIATE, 14)),
+  [MAIN],
+  'Peak Advanced, now in Intermediate',
+);
+assertMarket(
+  resolveMarket(PRO, createMaps(TierSlug.LEAGUE_MAIN, 14)),
+  [ADVANCED],
+  'Peak Pro, now in Main',
+);
+assertMarket(
+  resolveMarket(OPEN, createMaps(TierSlug.LEAGUE_MAIN, 14), { majorWinner: true }),
+  [ADVANCED],
+  'Major winner, now in Main',
+);
+assertMarket(
+  resolveMarket(PRO, createMaps(TierSlug.LEAGUE_OPEN, 14)),
+  [OPEN],
+  'Peak Pro, now in Open: fall back to the supported tier, never Pro',
+);
+assertMarket(
+  resolveMarket(PRO, createMaps(TierSlug.LEAGUE_INTERMEDIATE, 14)),
+  [INTERMEDIATE],
+  'Peak Pro, now in Intermediate',
+);
+
+// Asia and Oceania have no Intermediate or Main: Open sits below Advanced.
+const regionalMarket = resolveMarket(ADVANCED, createMaps(TierSlug.LEAGUE_OPEN, 14), {
+  disabledTiers: noMainRegion,
+});
+assertMarket(regionalMarket, [ADVANCED], 'Asia: Advanced peak with Open maps');
+assert.ok(
+  Math.abs(regionalMarket.evidenceByTier[ADVANCED].rating! - 1.1 * 0.9 ** 3) < 1e-9,
+  'The rating reduction covers every division skipped by the region',
+);
+
+// Enough own-level maps must not be diluted or inflated by lower-tier maps.
+const proWithFarmedMaps = resolveMarket(PRO, [
+  ...createMaps(TierSlug.LEAGUE_PRO, 6, 0.8),
+  ...createMaps(TierSlug.LEAGUE_ADVANCED, 14, 1.6),
+]);
+assert.equal(proWithFarmedMaps.evidenceTierIdx, PRO);
+assert.ok(Math.abs(proWithFarmedMaps.evidenceByTier[PRO].rating! - 0.8) < 1e-9);
+
+// The minimum sample of five maps across two matches still applies.
+assert.deepEqual(resolveMarket(null, createMaps(TierSlug.LEAGUE_OPEN, 4)).tierWeights, {});
+assert.deepEqual(resolveMarket(PRO, []).tierWeights, {});
+assertMarket(
+  resolveMarket(null, createMaps(TierSlug.LEAGUE_OPEN, 5)),
+  [OPEN],
+  'Beginner with five trial maps',
 );
 
 console.log('passive scouting tests passed');

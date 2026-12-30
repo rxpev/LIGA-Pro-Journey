@@ -286,14 +286,12 @@ import {
 import {
   getPassiveCareerLevel,
   getPassivePermanentOfferChance,
-  getPassiveTierWeights,
   getOfficialScoutingPlan,
   getOfficialScoutingQuality,
   getOfficialScoutingTierMultiplier,
   getOfficialScoutingCompetitionPrestige,
-  filterOfficialScoutingMapsForTier,
+  resolveOfficialScoutingMarket,
   summarizeOfficialScoutingMaps,
-  hasMinimumOfficialScoutingEvidence,
   hasOfficialScoutingCapacity,
   OfficialScoutingEvidence,
   OfficialScoutingMapEvidence,
@@ -5521,86 +5519,36 @@ async function getOfficialScoutingMapEvidence(playerId: number): Promise<Officia
   }));
 }
 
-export async function computeOfficialScoutingEvidenceByTier(playerId: number, now: Date) {
-  const rows = await getOfficialScoutingMapEvidence(playerId);
-  const byTier = Object.fromEntries(
-    Constants.Prestige.map((_, tierIndex) => [
-      tierIndex,
-      summarizeOfficialScoutingMaps(
-        filterOfficialScoutingMapsForTier(rows, tierIndex),
-        now,
-      ),
-    ]),
-  ) as Record<number, OfficialScoutingEvidence>;
-  return {
-    overall: summarizeOfficialScoutingMaps(rows, now),
-    byTier,
-  };
-}
-
 export async function computeOfficialScoutingEvidence(
   playerId: number,
   now: Date,
 ): Promise<OfficialScoutingEvidence> {
-  const evidence = await computeOfficialScoutingEvidenceByTier(playerId, now);
-  return evidence.overall;
+  return summarizeOfficialScoutingMaps(await getOfficialScoutingMapEvidence(playerId), now);
 }
 
-/**
- * Attempts to scout the user player periodically.
- */
-export async function onPlayerScoutingCheck(entry: Calendar) {
-  const playerId = Number(entry.payload);
-
-  const prisma = DatabaseClient.prisma;
-  const [profile] = await prisma.profile.findMany({
-    take: 1,
+const userScoutingProfileInclude = {
+  team: true,
+  player: {
     include: {
-      team: true,
-      player: {
+      country: {
         include: {
-          country: {
-            include: {
-              continent: {
-                include: { federation: true },
-              },
-            },
+          continent: {
+            include: { federation: true },
           },
         },
       },
     },
-  });
-  if (!profile) return Promise.resolve();
-  if (profile.playerId !== playerId) return Promise.resolve();
+  },
+} as const;
 
-  // Load user player snapshot.
-  const player = await prisma.player.findFirst({
-    where: { id: profile.playerId },
-    select: {
-      id: true,
-      teamId: true,
-      starter: true,
-      transferListed: true,
-      wages: true,
-      cost: true,
-      role: true,
-      contractEnd: true,
-      countryId: true,
-      lastOfferAt: true,
-      passiveOfferSeason: true,
-      passiveOffersThisSeason: true,
-      xp: true,
-    },
-  });
-  if (!player) return Promise.resolve();
-  if (profile.trialTeamId != null) {
-    Engine.Runtime.Instance.log.debug(
-      'PlayerScoutingCheck: active trial at teamId=%d; passive scouting paused.',
-      profile.trialTeamId,
-    );
-    await schedulePlayerScoutingCheck(prisma, addDays(profile.date, 7), playerId);
-    return Promise.resolve();
-  }
+/**
+ * Career context and scouting market for the user player. Shared by the weekly
+ * scouting check and the dashboard so both always work from the same numbers.
+ */
+async function getUserOfficialScoutingContext(
+  prisma: typeof DatabaseClient.prisma,
+  profile: Prisma.ProfileGetPayload<{ include: typeof userScoutingProfileInclude }>,
+) {
   const { hasWonMajorAnyTeam } = await getUserMajorWinFlags({
     prisma,
     playerId: profile.playerId,
@@ -5620,10 +5568,7 @@ export async function onPlayerScoutingCheck(entry: Calendar) {
     select: { teamId: true, tier: true },
   });
 
-  // Resolve tier index boundaries from your Prestige ordering
   const idxOpen = Constants.Prestige.findIndex((t) => t === TierSlug.LEAGUE_OPEN);
-  const idxAdv = Constants.Prestige.findIndex((t) => t === TierSlug.LEAGUE_ADVANCED);
-  const idxPro = Constants.Prestige.findIndex((t) => t === TierSlug.LEAGUE_PRO);
 
   // Current tier from team; if teamless fall back to last stint tier; otherwise Open.
   const profileTeamTier = (profile as any)?.team?.tier;
@@ -5691,7 +5636,6 @@ export async function onPlayerScoutingCheck(entry: Calendar) {
     promotionCount += 1;
   }
 
-  const isTeamless = profile.teamId == null;
   const careerLevel = getPassiveCareerLevel({
     permanentStints: Math.max(
       careerStints.length,
@@ -5702,8 +5646,6 @@ export async function onPlayerScoutingCheck(entry: Calendar) {
     majorWinner: hasWonMajorAnyTeam,
     prestige: Constants.Prestige as TierSlug[],
   });
-  const baselineTierIdx =
-    careerLevel === 'BEGINNER' ? idxOpen : Constants.Prestige.indexOf(careerLevel);
 
   const recentTitles = careerTeamIds.length
     ? await prisma.competition.findMany({
@@ -5727,7 +5669,7 @@ export async function onPlayerScoutingCheck(entry: Calendar) {
   );
 
   // User federation (prefer the profile include; fallback to country lookup).
-  let userFedId: number | null =
+  const userFedId: number | null =
     (profile as any)?.team?.competitionFederationId ??
     (profile as any)?.player?.country?.continent?.federationId ??
     null;
@@ -5740,62 +5682,123 @@ export async function onPlayerScoutingCheck(entry: Calendar) {
     ? (Constants.LeagueTierDisabledByFederation[userFedSlug] ?? [])
     : [];
 
-  const officialEvidenceByTier = await computeOfficialScoutingEvidenceByTier(
-    profile.playerId,
-    profile.date,
-  );
-  const possibleTierWeights = getPassiveTierWeights({ level: careerLevel, attention: 0.5 });
-  const evidenceEligibleTierIdxs = Object.entries(possibleTierWeights)
-    .filter(([slug, weight]) => {
-      const tierIndex = Constants.Prestige.indexOf(slug as TierSlug);
-      return (
-        Number(weight) > 0 &&
-        tierIndex >= 0 &&
-        !disabledTiers.includes(slug as TierSlug) &&
-        hasMinimumOfficialScoutingEvidence(officialEvidenceByTier.byTier[tierIndex])
-      );
-    })
-    .map(([slug]) => Constants.Prestige.indexOf(slug as TierSlug))
-    .sort((a, b) => a - b);
-  const scoutingEvidenceTierIdx = evidenceEligibleTierIdxs[evidenceEligibleTierIdxs.length - 1] ?? -1;
-  const officialEvidence =
-    scoutingEvidenceTierIdx >= 0
-      ? officialEvidenceByTier.byTier[scoutingEvidenceTierIdx]
-      : officialEvidenceByTier.overall;
-  const scoutingQuality =
-    scoutingEvidenceTierIdx >= 0
-      ? getOfficialScoutingQuality({
-          evidence: officialEvidence,
-          promotionCount,
-          titleReputation,
-          majorWinner: hasWonMajorAnyTeam,
-        })
-      : 0;
-
-  const passiveTierWeights = getPassiveTierWeights({
+  const market = resolveOfficialScoutingMarket({
+    rows: await getOfficialScoutingMapEvidence(profile.playerId),
     level: careerLevel,
-    attention: scoutingQuality,
+    disabledTiers,
+    now: profile.date,
+    promotionCount,
+    titleReputation,
+    majorWinner: hasWonMajorAnyTeam,
   });
-  let tierWeights = Object.fromEntries(
-    Object.entries(passiveTierWeights)
-      .filter(([slug]) => !disabledTiers.includes(slug as TierSlug))
-      .map(([slug, weight]) => [String(Constants.Prestige.indexOf(slug as TierSlug)), weight]),
-  ) as Record<string, number>;
-  tierWeights = Object.fromEntries(
-    Object.entries(tierWeights).filter(
-      ([tier, weight]) =>
-        Number(tier) >= 0 &&
-        weight > 0 &&
-        evidenceEligibleTierIdxs.includes(Number(tier)),
-    ),
-  );
-  if (!Object.keys(tierWeights).length) {
-    const fallbackTier = disabledTiers.includes(TierSlug.LEAGUE_MAIN) ? idxAdv : baselineTierIdx;
-    const supportedFallbackTier = Math.max(idxOpen, fallbackTier);
-    if (evidenceEligibleTierIdxs.includes(supportedFallbackTier)) {
-      tierWeights = { [String(supportedFallbackTier)]: 100 };
-    }
+
+  return {
+    market,
+    careerLevel,
+    careerPeakTierIdx,
+    careerStints,
+    hasWonMajorAnyTeam,
+    promotionCount,
+    recentTitleCount: recentTitles.length,
+    titleReputation,
+    userFedId,
+  };
+}
+
+/** The passive-offer chance the next weekly scouting check would roll. */
+export async function computeUserOfficialScoutingOutlook() {
+  const prisma = DatabaseClient.prisma;
+  const profile = await prisma.profile.findFirst({ include: userScoutingProfileInclude });
+  if (!profile?.playerId || !profile.player) return null;
+
+  const { market } = await getUserOfficialScoutingContext(prisma, profile);
+  const plan = getOfficialScoutingPlan({
+    evidence: market.evidence,
+    quality: market.quality,
+    transferListed: profile.player.transferListed,
+  });
+  const seasonOfferCount =
+    profile.player.passiveOfferSeason === Number(profile.season ?? 0)
+      ? profile.player.passiveOffersThisSeason
+      : 0;
+  const pendingCount = await prisma.transfer.count({
+    where: {
+      playerId: profile.playerId,
+      status: Constants.TransferStatus.PLAYER_PENDING,
+    },
+  });
+  const canReceiveOffer =
+    profile.trialTeamId == null &&
+    Object.keys(market.tierWeights).length > 0 &&
+    hasOfficialScoutingCapacity(plan, seasonOfferCount) &&
+    pendingCount < UserOfferSettings.TEAMLESS_MAX_PENDING_OFFERS;
+  return { band: plan.band, chance: canReceiveOffer ? plan.weeklyChance : 0 };
+}
+
+/**
+ * Attempts to scout the user player periodically.
+ */
+export async function onPlayerScoutingCheck(entry: Calendar) {
+  const playerId = Number(entry.payload);
+
+  const prisma = DatabaseClient.prisma;
+  const [profile] = await prisma.profile.findMany({
+    take: 1,
+    include: userScoutingProfileInclude,
+  });
+  if (!profile) return Promise.resolve();
+  if (profile.playerId !== playerId) return Promise.resolve();
+
+  // Load user player snapshot.
+  const player = await prisma.player.findFirst({
+    where: { id: profile.playerId },
+    select: {
+      id: true,
+      teamId: true,
+      starter: true,
+      transferListed: true,
+      wages: true,
+      cost: true,
+      role: true,
+      contractEnd: true,
+      countryId: true,
+      lastOfferAt: true,
+      passiveOfferSeason: true,
+      passiveOffersThisSeason: true,
+      xp: true,
+    },
+  });
+  if (!player) return Promise.resolve();
+  if (profile.trialTeamId != null) {
+    Engine.Runtime.Instance.log.debug(
+      'PlayerScoutingCheck: active trial at teamId=%d; passive scouting paused.',
+      profile.trialTeamId,
+    );
+    await schedulePlayerScoutingCheck(prisma, addDays(profile.date, 7), playerId);
+    return Promise.resolve();
   }
+  const {
+    market,
+    careerLevel,
+    careerPeakTierIdx,
+    careerStints,
+    hasWonMajorAnyTeam,
+    promotionCount,
+    recentTitleCount,
+    titleReputation,
+    userFedId: contextFedId,
+  } = await getUserOfficialScoutingContext(prisma, profile);
+  let userFedId = contextFedId;
+  const {
+    tierWeights,
+    evidenceByTier: officialEvidenceByTier,
+    evidenceTierIdx: scoutingEvidenceTierIdx,
+    evidence: officialEvidence,
+    quality: scoutingQuality,
+  } = market;
+  const isTeamless = profile.teamId == null;
+  const idxAdv = Constants.Prestige.findIndex((t) => t === TierSlug.LEAGUE_ADVANCED);
+  const idxPro = Constants.Prestige.findIndex((t) => t === TierSlug.LEAGUE_PRO);
   const eligibleTierIdxs = Object.keys(tierWeights)
     .map(Number)
     .sort((a, b) => a - b);
@@ -5816,7 +5819,7 @@ export async function onPlayerScoutingCheck(entry: Calendar) {
     officialEvidence.eventPrestige.toFixed(2),
     scoutingQuality.toFixed(2),
     promotionCount,
-    recentTitles.length,
+    recentTitleCount,
     hasWonMajorAnyTeam ? 'true' : 'false',
     eligibleTierSlugs.join(','),
   );
@@ -5895,16 +5898,7 @@ export async function onPlayerScoutingCheck(entry: Calendar) {
 
     let pickedTierIdx = Number(Chance.roll(tierWeights));
     let pickedTierSlug = Constants.Prestige[pickedTierIdx] as TierSlug;
-    const pickedTierEvidence = officialEvidenceByTier.byTier[pickedTierIdx];
-    if (!hasMinimumOfficialScoutingEvidence(pickedTierEvidence)) {
-      Engine.Runtime.Instance.log.debug(
-        'PlayerScoutingCheck: selected tier has insufficient comparable official match evidence (tier=%s maps=%d matches=%d).',
-        pickedTierSlug,
-        pickedTierEvidence.maps,
-        pickedTierEvidence.matches,
-      );
-      return Promise.resolve();
-    }
+    const pickedTierEvidence = officialEvidenceByTier[pickedTierIdx];
     const offerScoutingQuality = getOfficialScoutingQuality({
       evidence: pickedTierEvidence,
       promotionCount,

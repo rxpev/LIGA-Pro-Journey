@@ -34,6 +34,8 @@ export type OfficialScoutingMapEvidence = {
 
 const OFFICIAL_SCOUTING_TIER_PRESTIGE = [0.65, 0.8, 1, 1.2, 1.4] as const;
 const OFFICIAL_SCOUTING_ELITE_EVENT_PRESTIGE = 1.3;
+// Applied to a map's rating once per division step below the scouting team.
+const OFFICIAL_SCOUTING_LOWER_TIER_RATING_FACTOR = 0.9;
 
 export function getOfficialScoutingTierPrestige(tierIndex: number) {
   return OFFICIAL_SCOUTING_TIER_PRESTIGE[tierIndex] ?? 1;
@@ -347,4 +349,114 @@ export function getPassivePermanentOfferChance(params: {
     10,
     Math.min(95, base[params.level] + performanceAdjustment + experienceAdjustment),
   );
+}
+
+export type OfficialScoutingMarket = {
+  /** Chance.roll weights keyed by tier index; empty when no tier can make an offer. */
+  tierWeights: Record<string, number>;
+  /** Evidence each eligible tier judges the player on. */
+  evidenceByTier: Record<number, OfficialScoutingEvidence>;
+  /** Tier whose evidence sets the weekly chance, or -1 when nothing is eligible. */
+  evidenceTierIdx: number;
+  evidence: OfficialScoutingEvidence;
+  quality: number;
+};
+
+/**
+ * Decide which divisions can scout the player and what they judge them on.
+ *
+ * - A tier uses maps at its own level or above whenever there are enough.
+ * - Otherwise it may also count maps from the next lower division that exists
+ *   in the region, with their rating reduced for every step in between.
+ * - When no tier in the player's career market qualifies (for example after
+ *   dropping several divisions), the highest tier the recent maps directly
+ *   support takes over, so a career peak never blocks every offer.
+ */
+export function resolveOfficialScoutingMarket(params: {
+  rows: readonly OfficialScoutingMapEvidence[];
+  level: PassiveCareerLevel;
+  disabledTiers: readonly TierSlug[];
+  now: Date;
+  promotionCount: number;
+  titleReputation: number;
+  majorWinner: boolean;
+}): OfficialScoutingMarket {
+  const { rows, level, disabledTiers, now } = params;
+  const enabledTierIdxs = Constants.Prestige.map((_, index) => index).filter(
+    (index) => !disabledTiers.includes(Constants.Prestige[index] as TierSlug),
+  );
+  const getDirectEvidence = (tierIndex: number) =>
+    summarizeOfficialScoutingMaps(filterOfficialScoutingMapsForTier(rows, tierIndex), now);
+  const getExtendedEvidence = (tierIndex: number) => {
+    const lowerTierIdx = enabledTierIdxs.filter((index) => index < tierIndex).pop();
+    if (lowerTierIdx == null) return getDirectEvidence(tierIndex);
+    const directRows = new Set(filterOfficialScoutingMapsForTier(rows, tierIndex));
+    const ratingFactor = OFFICIAL_SCOUTING_LOWER_TIER_RATING_FACTOR ** (tierIndex - lowerTierIdx);
+    return summarizeOfficialScoutingMaps(
+      filterOfficialScoutingMapsForTier(rows, lowerTierIdx).map((row) =>
+        directRows.has(row) ? row : { ...row, rating: row.rating * ratingFactor },
+      ),
+      now,
+    );
+  };
+  const getCareerWeights = (attention: number) =>
+    Object.entries(getPassiveTierWeights({ level, attention }))
+      .map(([slug, weight]) => ({
+        tierIndex: Constants.Prestige.indexOf(slug as TierSlug),
+        weight: Number(weight),
+      }))
+      .filter(({ tierIndex, weight }) => enabledTierIdxs.includes(tierIndex) && weight > 0);
+
+  const evidenceByTier: Record<number, OfficialScoutingEvidence> = {};
+  let evidenceTierIdx = -1;
+  let hasDirectTier = false;
+  for (const { tierIndex } of getCareerWeights(0.5).sort((a, b) => a.tierIndex - b.tierIndex)) {
+    const directEvidence = getDirectEvidence(tierIndex);
+    const isDirect = hasMinimumOfficialScoutingEvidence(directEvidence);
+    const evidence = isDirect ? directEvidence : getExtendedEvidence(tierIndex);
+    if (!hasMinimumOfficialScoutingEvidence(evidence)) continue;
+    evidenceByTier[tierIndex] = evidence;
+    // Directly comparable maps set the pace; reduced evidence only does so
+    // when no career tier has enough maps at its own level.
+    if (isDirect || !hasDirectTier) evidenceTierIdx = tierIndex;
+    hasDirectTier = hasDirectTier || isDirect;
+  }
+
+  let isFallback = false;
+  if (evidenceTierIdx < 0) {
+    const fallbackTierIdx = enabledTierIdxs
+      .filter((index) => hasMinimumOfficialScoutingEvidence(getDirectEvidence(index)))
+      .pop();
+    if (fallbackTierIdx != null) {
+      isFallback = true;
+      evidenceTierIdx = fallbackTierIdx;
+      evidenceByTier[fallbackTierIdx] = getDirectEvidence(fallbackTierIdx);
+    }
+  }
+
+  if (evidenceTierIdx < 0) {
+    return {
+      tierWeights: {},
+      evidenceByTier,
+      evidenceTierIdx,
+      evidence: summarizeOfficialScoutingMaps(rows, now),
+      quality: 0,
+    };
+  }
+
+  const evidence = evidenceByTier[evidenceTierIdx];
+  const quality = getOfficialScoutingQuality({
+    evidence,
+    promotionCount: params.promotionCount,
+    titleReputation: params.titleReputation,
+    majorWinner: params.majorWinner,
+  });
+  const tierWeights: Record<string, number> = isFallback
+    ? { [String(evidenceTierIdx)]: 100 }
+    : Object.fromEntries(
+        getCareerWeights(quality)
+          .filter(({ tierIndex }) => evidenceByTier[tierIndex] != null)
+          .map(({ tierIndex, weight }) => [String(tierIndex), weight]),
+      );
+  return { tierWeights, evidenceByTier, evidenceTierIdx, evidence, quality };
 }

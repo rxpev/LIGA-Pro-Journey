@@ -21,10 +21,9 @@ import {
   getFaceitInactivityWeeks,
 } from '@liga/backend/lib/faceit-recruitment';
 import {
-  getOfficialScoutingPlan,
-  getOfficialScoutingQuality,
-} from '@liga/backend/lib/passive-scouting';
-import { computeOfficialScoutingEvidence } from '@liga/backend/lib/worldgen';
+  computeOfficialScoutingEvidence,
+  computeUserOfficialScoutingOutlook,
+} from '@liga/backend/lib/worldgen';
 
 // ------------------------------
 // Types sent to frontend
@@ -730,17 +729,9 @@ export default function registerFaceitHandlers() {
             now: profile.date,
           })
         : null;
-      const officialScouting = officialEvidence
-        ? getOfficialScoutingPlan({
-            evidence: officialEvidence,
-            quality: getOfficialScoutingQuality({
-              evidence: officialEvidence,
-              promotionCount: 0,
-              titleReputation: 0,
-              majorWinner: false,
-            }),
-            transferListed: fullPlayer?.transferListed ?? false,
-          })
+      // Without official maps the chance is always zero; skip the career lookups.
+      const officialScouting = officialEvidence?.maps
+        ? await computeUserOfficialScoutingOutlook()
         : null;
       const minimumElo = federationSlug === Constants.FederationSlug.ESPORTS_EUROPA ? 2001 : 0;
       const pendingOffers = profile.playerId
@@ -787,12 +778,12 @@ export default function registerFaceitHandlers() {
                 minimumElo,
               }
             : null,
-          advance: officialScouting
+          advance: officialEvidence
             ? {
-                chance: officialScouting.weeklyChance,
-                band: officialScouting.band,
-                matches: officialEvidence?.matches ?? 0,
-                maps: officialEvidence?.maps ?? 0,
+                chance: officialScouting?.chance ?? 0,
+                band: officialScouting?.band ?? 'inactive',
+                matches: officialEvidence.matches,
+                maps: officialEvidence.maps,
               }
             : null,
         },
