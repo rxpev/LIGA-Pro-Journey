@@ -7262,6 +7262,12 @@ export async function recordMatchResults(report?: (phase: string, elapsedMs: num
       const isCompetitionDone =
         baseTournamentDone &&
         (!needsRelegationMatch || relegationMatch?.status === Constants.MatchStatus.COMPLETED);
+      // A stopped day is processed again on the next advance, including its
+      // already recorded results. Awards and prizes must only be handed out by
+      // the pass that finishes the competition: replaying the award e-mail
+      // would stop the engine again and keep the calendar on this date forever.
+      const isNewlyCompleted =
+        isCompetitionDone && competition.status !== Constants.CompetitionStatus.COMPLETED;
 
       if (generatedNewMatches || isCompetitionDone) {
         await syncCompetitionEndDate(
@@ -7473,8 +7479,8 @@ export async function recordMatchResults(report?: (phase: string, elapsedMs: num
         sendCctGlobalFinalsCoachOutcome(competition, matches),
         sendIemKrakowCoachOutcome(competition, matches),
         sendCctSeriesCoachOutcome(competition, tournament, matches),
-        isCompetitionDone ? sendUserAward(competition, tournament) : Promise.resolve(),
-        isCompetitionDone ? distributePrizePool(competition, tournament) : Promise.resolve(),
+        isNewlyCompleted ? sendUserAward(competition, tournament) : Promise.resolve(),
+        isNewlyCompleted ? distributePrizePool(competition, tournament) : Promise.resolve(),
         isCompetitionDone
           ? DatabaseClient.prisma.profile
               .findFirst({ select: { simulateNpcMatchStats: true } })
