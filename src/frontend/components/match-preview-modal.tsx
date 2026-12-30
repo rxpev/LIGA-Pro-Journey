@@ -93,13 +93,21 @@ export default function MatchPreviewModal(props: {
     ? []
     : match.competitors.map((competitor) => {
         if (isUpcoming) {
-          return state.profile
-            ? Util.getSquad(
-                competitor.team as unknown as Parameters<typeof Util.getSquad>[0],
-                state.profile,
-                true,
-              )
-            : [];
+          if (!state.profile) {
+            return [];
+          }
+
+          const squad = Util.getSquad(
+            competitor.team as unknown as Parameters<typeof Util.getSquad>[0],
+            state.profile,
+            true,
+          );
+
+          // players without a recent rating go last
+          return [...squad].sort(
+            (playerA, playerB) =>
+              (recentRatings[playerB.id]?.rating ?? -1) - (recentRatings[playerA.id]?.rating ?? -1),
+          );
         }
 
         return playersForTeam(match, competitor.team.id).sort(
