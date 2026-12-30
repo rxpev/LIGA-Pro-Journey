@@ -48,7 +48,7 @@ export default function Save() {
       }
 
       try {
-        // Preserve the audio preferences from the main menu profile before switching databases.
+        // Preserve the audio and match length preferences from the main menu profile before switching databases.
         const sourceSettings = state.profile?.settings
           ? Util.loadSettings(state.profile.settings)
           : (await api.profiles
@@ -77,6 +77,7 @@ export default function Save() {
           role: selectedRole,
           equipment,
           audioSettings,
+          faceitShortMatches: sourceSettings.matchRules.faceitShortMatches,
           simulateNpcMatchStats,
         });
         // A deleted save number can be reused. Its old FACEIT welcome state

@@ -243,6 +243,8 @@
       "themeTitle": "Tema do aplicativo",
       "volumeTitle": "SFX Volume",
       "musicVolumeTitle": "Music Volume",
+      "faceitShortMatchesTitle": "Partidas curtas da FACEIT",
+      "faceitShortMatchesSubtitle": "Ativa MR8 nas partidas da FACEIT",
       "faceitMatchFoundTuneTitle": "FACEIT Found Match Tune",
       "fullscreenTitle": "Full Screen",
       "generalTitle": "General",

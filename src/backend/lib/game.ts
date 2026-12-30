@@ -1572,6 +1572,11 @@ End\n
       overtimeEnable,
     );
     serverCfgRendered = upsertConVar(serverCfgRendered, 'liga_custom_game_sv_cheats', svCheats);
+    serverCfgRendered = upsertConVar(
+      serverCfgRendered,
+      'liga_faceit_short_matches',
+      +(this.isFaceit && this.settings.matchRules.faceitShortMatches),
+    );
     serverCfgRendered = upsertConVar(serverCfgRendered, 'mp_maxrounds', maxRounds);
     serverCfgRendered = upsertConVar(serverCfgRendered, 'mp_startmoney', startMoney);
     serverCfgRendered = upsertConVar(serverCfgRendered, 'mp_freezetime', freezeTime);

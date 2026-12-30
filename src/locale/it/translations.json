@@ -243,6 +243,8 @@
       "themeTitle": "Tema",
       "volumeTitle": "SFX Volume",
       "musicVolumeTitle": "Music Volume",
+      "faceitShortMatchesTitle": "Partite FACEIT brevi",
+      "faceitShortMatchesSubtitle": "Attiva MR8 per le partite FACEIT",
       "faceitMatchFoundTuneTitle": "FACEIT Found Match Tune",
       "fullscreenTitle": "Full Screen",
       "generalTitle": "General",

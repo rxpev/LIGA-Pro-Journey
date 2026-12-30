@@ -788,6 +788,24 @@ export default function () {
             </section>
             <section className="border-base-content/10 mt-8 border-t pt-6">
               <header>
+                <p>{t('settings.faceitShortMatchesTitle')}</p>
+                <p>{t('settings.faceitShortMatchesSubtitle')}</p>
+              </header>
+              <article>
+                <input
+                  type="checkbox"
+                  data-interaction-sound="none"
+                  className="toggle"
+                  onChange={(event) =>
+                    onToggleSettingsUpdate('matchRules.faceitShortMatches', event.target.checked)
+                  }
+                  checked={settings.matchRules.faceitShortMatches}
+                  value={String(settings.matchRules.faceitShortMatches)}
+                />
+              </article>
+            </section>
+            <section>
+              <header>
                 <p>{t('settings.launchOptionsTitle')}</p>
                 <p>(e.g. -freq 144)</p>
               </header>

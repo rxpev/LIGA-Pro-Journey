@@ -988,6 +988,7 @@ export const GameSettings = {
   LOGS_DIR: 'logs',
   SERVER_CVAR_GAMEOVER_DELAY: 1,
   SERVER_CVAR_MAXROUNDS: 24,
+  SERVER_CVAR_MAXROUNDS_FACEIT_SHORT: 16,
   SERVER_CVAR_MAXROUNDS_OT: 6,
   SERVER_CVAR_FREEZETIME: 10,
   SQUAD_STARTERS_NUM: 5,
@@ -1313,6 +1314,7 @@ export const Settings = {
     maxRoundsOvertime: 6,
     mapOverride: null as string,
     overtime: true,
+    faceitShortMatches: false,
   },
   gameSettings: {
     isM4A1: false,

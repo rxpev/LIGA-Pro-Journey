@@ -246,6 +246,8 @@
       "themeTitle": "Theme",
       "volumeTitle": "SFX Volume",
       "musicVolumeTitle": "Music Volume",
+      "faceitShortMatchesTitle": "Short FACEIT Matches",
+      "faceitShortMatchesSubtitle": "Enables MR8 for FACEIT matches",
       "faceitMatchFoundTuneTitle": "FACEIT Found Match Tune"
     }
   },

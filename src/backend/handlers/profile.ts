@@ -256,11 +256,20 @@ export default function registerProfileHandlers() {
           musicVolume?: number | string;
           faceitMatchFoundTune?: string | null;
         };
+        faceitShortMatches?: boolean;
         simulateNpcMatchStats?: boolean;
       },
     ) => {
-      const { playerName, age, countryId, role, equipment, audioSettings, simulateNpcMatchStats } =
-        data;
+      const {
+        playerName,
+        age,
+        countryId,
+        role,
+        equipment,
+        audioSettings,
+        faceitShortMatches,
+        simulateNpcMatchStats,
+      } = data;
 
       if (!Number.isInteger(age) || age < 14 || age > 60) {
         throw new Error('Player age must be a whole number between 14 and 60.');
@@ -289,6 +298,7 @@ export default function registerProfileHandlers() {
       ) {
         settings.general.faceitMatchFoundTune = audioSettings.faceitMatchFoundTune;
       }
+      settings.matchRules.faceitShortMatches = faceitShortMatches === true;
 
       // 1. CREATE / UPDATE PROFILE
       const profile = await DatabaseClient.prisma.profile.update({

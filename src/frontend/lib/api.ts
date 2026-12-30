@@ -698,6 +698,7 @@ export default {
         musicVolume: number | string;
         faceitMatchFoundTune: string | null;
       };
+      faceitShortMatches?: boolean;
       simulateNpcMatchStats?: boolean;
     }) => ipcRenderer.invoke('profiles:createPlayerCareer', data) as Promise<Profile>,
 

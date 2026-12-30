@@ -1078,6 +1078,13 @@ export default function registerFaceitHandlers() {
         selectedMapFromUi || (mapPool.length > 0 ? mapPool[0].gameMap.name : 'de_inferno');
 
       settings.matchRules.mapOverride = selectedMap;
+
+      // only applied to this match's in-memory settings so
+      // the server, live score, and saved result all agree
+      if (settings.matchRules.faceitShortMatches) {
+        settings.matchRules.maxRounds = Constants.GameSettings.SERVER_CVAR_MAXROUNDS_FACEIT_SHORT;
+      }
+
       profile.settings = JSON.stringify(settings);
 
       const requestedMatchId = Number(room.persistedMatchId);
