@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict';
 import {
   getAcademyIntegrityFieldSize,
+  getAcademyMeritCoachMessage,
+  getAcademyMeritPromotion,
   getAcademyVacancyDecisionScore,
   getAcademyRecruitmentAgeScore,
   getAcademyUserClause,
@@ -80,6 +82,37 @@ assert.ok(
       compatibilityScore: 5,
     }),
   'a good academy fit should beat a merely comparable outside replacement',
+);
+
+const merit = (
+  rating: number,
+  incumbents: Parameters<typeof getAcademyMeritPromotion>[0]['incumbents'],
+  overrides: Partial<Parameters<typeof getAcademyMeritPromotion>[0]['academy']> = {},
+  academyTier = 1,
+) =>
+  getAcademyMeritPromotion({
+    academy: { id: 1, age: 22, role: 'RIFLER', rating, maps: 20, ...overrides },
+    incumbents,
+    academyTier,
+    parentTier: 3,
+  });
+const solidRifler = { id: 2, age: 25, role: 'RIFLER', rating: 1.05, maps: 20 };
+const weakRifler = { id: 3, age: 25, role: 'RIFLER', rating: 0.92, maps: 20 };
+const starSniper = { id: 4, age: 25, role: 'SNIPER', rating: 1.4, maps: 20 };
+
+assert.equal(merit(1.3, [solidRifler, weakRifler, starSniper])?.incumbentId, weakRifler.id);
+assert.equal(merit(1.24, [weakRifler]), null, 'below the merit floor');
+assert.equal(merit(1.5, [weakRifler], { maps: 19 }), null, 'too few maps');
+assert.equal(merit(1.26, [solidRifler]), null, 'weaker opposition is discounted');
+assert.ok(merit(1.26, [solidRifler], {}, 2), 'a smaller division gap is discounted less');
+assert.ok(merit(1.5, [starSniper], { role: 'AWPER' }), 'a senior star can still be displaced');
+assert.equal(merit(1.5, [solidRifler], { role: 'AWPER' })?.incumbentId, null, 'open AWP spot');
+assert.ok(merit(1.3, [{ ...solidRifler, rating: null, maps: 0 }]), 'missing senior stats');
+assert.equal(merit(1.1, [weakRifler], { role: 'IGL', winRate: 0.5 }), null);
+assert.ok(merit(1.1, [weakRifler], { role: 'IGL', winRate: 0.8 }), 'IGLs earn it by winning');
+assert.notEqual(
+  getAcademyMeritCoachMessage({ playerName: 'a', parentName: 'b', hasGuarantee: true }),
+  getAcademyMeritCoachMessage({ playerName: 'a', parentName: 'b', hasGuarantee: false }),
 );
 
 console.log('academy-system tests passed');

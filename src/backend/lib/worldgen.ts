@@ -47,7 +47,7 @@ import {
   shuffle,
   sortBy,
 } from 'lodash';
-import { Calendar, Prisma, PrismaClient } from '@prisma/client';
+import { Calendar, Player, Prisma, PrismaClient } from '@prisma/client';
 import {
   Constants,
   Chance,
@@ -297,6 +297,8 @@ import {
   OfficialScoutingMapEvidence,
 } from './passive-scouting';
 import {
+  ACADEMY_MERIT_COOLDOWN_DAYS,
+  ACADEMY_MERIT_MIN_STINT_DAYS,
   ACADEMY_PROMOTION_COOLDOWN_DAYS,
   ACADEMY_PROMOTION_MAX_PER_YEAR,
   ACADEMY_PROMOTION_MIN_MAPS,
@@ -305,6 +307,9 @@ import {
   AcademyPromotionClause,
   academyRolesMatch,
   getOppositionAdjustedAcademyRating,
+  getAcademyMeritCoachMessage,
+  getAcademyMeritOfferReason,
+  getAcademyMeritPromotion,
   getAcademyPromotionScore,
   getAcademyRecruitmentAgeScore,
   getAcademyUserClause,
@@ -14468,6 +14473,230 @@ async function getUserAcademyStintPerformance(params: {
   };
 }
 
+type UserAcademyParent = Prisma.TeamGetPayload<{ include: { players: true } }>;
+
+/** Creates the senior contract offer shared by the clause and merit routes. */
+async function sendUserAcademyPromotionOffer(params: {
+  player: Player;
+  academyId: number;
+  parent: UserAcademyParent;
+  contractMonths: number;
+  reason: string;
+  clauseActivated: boolean;
+  now: Date;
+}) {
+  const prisma = DatabaseClient.prisma;
+  const { player, academyId, parent, contractMonths, reason, clauseActivated, now } = params;
+  const parentRatings = await getRecentOfficialRecruitmentRatings(
+    parent.players.filter((item) => item.starter).map((item) => item.id),
+    parent.id,
+  );
+  const incumbent = parent.players
+    .filter((item) => item.starter && academyRolesMatch(player.role, item.role))
+    .sort(
+      (a, b) => (parentRatings.get(a.id)?.rating ?? 9) - (parentRatings.get(b.id)?.rating ?? 9),
+    )[0];
+  const expiresAt = addDays(now, 7);
+  const transfer = await prisma.transfer.create({
+    data: {
+      status: Constants.TransferStatus.PLAYER_PENDING,
+      from: { connect: { id: parent.id } },
+      to: { connect: { id: academyId } },
+      target: { connect: { id: player.id } },
+      offers: {
+        create: [
+          {
+            status: Constants.TransferStatus.PLAYER_PENDING,
+            wages: player.wages ?? 0,
+            cost: 0,
+            contractYears: null,
+            contractMonths,
+            expiresAt,
+            offerType: 'ACADEMY_PROMOTION_USER',
+            academyPromotionPlayerId: incumbent?.id ?? player.academyPromotionPlayerId,
+          },
+        ],
+      },
+    },
+    include: Eagers.transfer.include,
+  });
+  const managementBoard = await prisma.persona.upsert({
+    where: { name: `${parent.name} Management Board` },
+    update: { role: 'Management Board', teamId: parent.id },
+    create: {
+      name: `${parent.name} Management Board`,
+      role: 'Management Board',
+      teamId: parent.id,
+    },
+  });
+  await sendEmail(
+    `${parent.name} senior-team promotion offer`,
+    `Hello, **${player.name}**.\n\n${reason}\n\nWe are offering you a ${contractMonths}-month permanent contract with **${parent.name}**.\n\n<button className="contract-information-button" data-contract-information="true" data-transfer-id="${transfer.id}" data-team-id="${parent.id}" data-team-name="${parent.name}" data-team-blazon="${parent.blazon ?? ''}" data-coach-name="Management Board" data-contract-months="${contractMonths}" data-player-role="${player.role ?? 'RIFLER'}" data-trial-response-tier="3" data-offer-source="LEAGUE"${clauseActivated ? ' data-academy-promotion-clause="ACTIVATED"' : ''} data-academy-parent-name="${parent.name}" data-expires-at="${expiresAt.toISOString()}">Review Senior Contract</button>`,
+    managementBoard,
+    now,
+    true,
+  );
+  await scheduleOfferPauseAndExpiry(transfer.id, expiresAt);
+  WindowManager.sendAll(Constants.IPCRoute.TRANSFER_UPDATE);
+}
+
+/**
+ * Clause-free promotion: strong recent form, discounted for the academy's
+ * weaker opposition, is enough. The academy coach announces it today and the
+ * senior contract follows tomorrow.
+ */
+async function announceUserAcademyMeritPromotion(params: {
+  profile: { trialTeamId: number | null };
+  player: Player;
+  academy: { id: number; tier: number | null };
+  parent: UserAcademyParent;
+  stint: { startedAt: Date };
+  now: Date;
+}) {
+  const prisma = DatabaseClient.prisma;
+  const { profile, player, academy, parent, stint, now } = params;
+  if (!player.starter || profile.trialTeamId != null) return;
+  if (differenceInDays(now, stint.startedAt) < ACADEMY_MERIT_MIN_STINT_DAYS) return;
+  // Never promise a contract that the academy deal would not survive to see.
+  if (player.contractEnd && differenceInCalendarDays(player.contractEnd, now) <= 1) return;
+
+  // A declined or expired promotion must not be offered again right away.
+  // Offers last seven days, so their in-game start is derived from the expiry.
+  const recentOffer = await prisma.transfer.findFirst({
+    where: {
+      playerId: player.id,
+      teamIdFrom: parent.id,
+      offers: {
+        some: {
+          offerType: 'ACADEMY_PROMOTION_USER',
+          expiresAt: { gt: addDays(now, 7 - ACADEMY_MERIT_COOLDOWN_DAYS) },
+        },
+      },
+    },
+    select: { id: true },
+  });
+  if (recentOffer) return;
+
+  const performance = await getUserAcademyStintPerformance({
+    playerId: player.id,
+    teamId: academy.id,
+    since: stint.startedAt,
+  });
+  if (performance.maps < ACADEMY_PROMOTION_MIN_MAPS) return;
+
+  const incumbents = parent.players.filter((item) => item.starter && !item.userControlled);
+  const [userRatings, parentRatings] = await Promise.all([
+    getRecentOfficialRecruitmentRatings([player.id], academy.id),
+    getRecentOfficialRecruitmentRatings(
+      incumbents.map((item) => item.id),
+      parent.id,
+    ),
+  ]);
+  const form = userRatings.get(player.id);
+  const promotion = getAcademyMeritPromotion({
+    academy: {
+      id: player.id,
+      age: player.age,
+      role: player.role,
+      rating: form?.rating ?? null,
+      maps: form?.maps ?? 0,
+      winRate: performance.winRate,
+    },
+    incumbents: incumbents.map((item) => ({
+      id: item.id,
+      age: item.age,
+      role: item.role,
+      rating: parentRatings.get(item.id)?.rating ?? null,
+      maps: parentRatings.get(item.id)?.maps ?? 0,
+    })),
+    academyTier: academy.tier,
+    parentTier: parent.tier,
+  });
+  if (!promotion) return;
+
+  const personas = await prisma.persona.findMany({ where: { teamId: academy.id } });
+  const academyCoach =
+    personas.find(
+      (item) =>
+        item.role === Constants.PersonaRole.MANAGER ||
+        item.role === Constants.PersonaRole.ASSISTANT,
+    ) ?? personas[0];
+
+  await prisma.calendar.create({
+    data: {
+      type: Constants.CalendarEntry.ACADEMY_PROMOTION_CONTRACT,
+      date: addDays(now, 1).toISOString(),
+      payload: JSON.stringify({
+        playerId: player.id,
+        academyId: academy.id,
+        parentId: parent.id,
+      }),
+    },
+  });
+  if (academyCoach) {
+    await sendEmail(
+      `The main team wants you at ${parent.name}`,
+      getAcademyMeritCoachMessage({
+        playerName: player.name,
+        parentName: parent.name,
+        hasGuarantee: player.academyPromotionClause === AcademyPromotionClause.GUARANTEE,
+      }),
+      academyCoach,
+      now,
+      true,
+    );
+  }
+  Engine.Runtime.Instance.log.info(
+    'Academy merit promotion: %s earned a contract from %s (score=%.3f)',
+    player.name,
+    parent.name,
+    promotion.score,
+  );
+}
+
+/** Delivers the senior contract the academy coach announced the day before. */
+export async function onAcademyPromotionContract(entry: Calendar) {
+  const { playerId, academyId, parentId } = JSON.parse(entry.payload ?? '{}') as {
+    playerId?: number;
+    academyId?: number;
+    parentId?: number;
+  };
+  if (!playerId || !academyId || !parentId) return;
+
+  const prisma = DatabaseClient.prisma;
+  const [profile, player, parent, pending] = await Promise.all([
+    prisma.profile.findFirst(),
+    prisma.player.findUnique({ where: { id: playerId } }),
+    prisma.team.findUnique({ where: { id: parentId }, include: { players: true } }),
+    prisma.transfer.findFirst({
+      where: {
+        playerId,
+        teamIdFrom: parentId,
+        status: Constants.TransferStatus.PLAYER_PENDING,
+      },
+      select: { id: true },
+    }),
+  ]);
+  // The user may have signed elsewhere since the announcement.
+  if (!profile || !player || !parent || pending) return;
+  if (profile.playerId !== playerId || profile.teamId !== academyId) return;
+
+  await sendUserAcademyPromotionOffer({
+    player,
+    academyId,
+    parent,
+    contractMonths: rollDirectContractMonths(
+      getTeamTierSlug(parent.tier) ?? TierSlug.LEAGUE_OPEN,
+      3,
+    ),
+    reason: getAcademyMeritOfferReason(
+      player.academyPromotionClause === AcademyPromotionClause.GUARANTEE,
+    ),
+    clauseActivated: false,
+    now: profile.date,
+  });
+}
+
 async function processUserAcademyPromotion(now: Date) {
   const prisma = DatabaseClient.prisma;
   const profile = await prisma.profile.findFirst({
@@ -14486,9 +14715,19 @@ async function processUserAcademyPromotion(now: Date) {
         include: { players: true },
       })
     : null;
-  if (!profile || !player || !academy?.parentTeamId || !parent || !player.academyPromotionClause) {
-    return;
-  }
+  if (!profile || !player || !academy?.parentTeamId || !parent) return;
+
+  // The coach has already announced a contract, which arrives tomorrow. This
+  // also covers the same day being replayed after the message paused the run.
+  const announced = await prisma.calendar.findFirst({
+    where: {
+      type: Constants.CalendarEntry.ACADEMY_PROMOTION_CONTRACT,
+      completed: false,
+      date: { gte: startOfDay(now).toISOString() },
+    },
+    select: { id: true },
+  });
+  if (announced) return;
 
   const pending = await prisma.transfer.findFirst({
     where: {
@@ -14544,65 +14783,26 @@ async function processUserAcademyPromotion(now: Date) {
       : parentStarters.length < Constants.Application.SQUAD_MIN_LENGTH;
     clauseTriggered = matchingDeparture || roleVacancy;
   }
-  if (!clauseTriggered) return;
+  if (!clauseTriggered) {
+    await announceUserAcademyMeritPromotion({ profile, player, academy, parent, stint, now });
+    return;
+  }
 
-  const parentRatings = await getRecentOfficialRecruitmentRatings(
-    parent.players.filter((item) => item.starter).map((item) => item.id),
-    parent.id,
-  );
-  const incumbent = parent.players
-    .filter((item) => item.starter && academyRolesMatch(player.role, item.role))
-    .sort(
-      (a, b) => (parentRatings.get(a.id)?.rating ?? 9) - (parentRatings.get(b.id)?.rating ?? 9),
-    )[0];
   const contractMonths = priorityClause
     ? 3
     : rollDirectContractMonths(getTeamTierSlug(parent.tier) ?? TierSlug.LEAGUE_OPEN, 3);
-  const expiresAt = addDays(now, 7);
-  const transfer = await prisma.transfer.create({
-    data: {
-      status: Constants.TransferStatus.PLAYER_PENDING,
-      from: { connect: { id: parent.id } },
-      to: { connect: { id: academy.id } },
-      target: { connect: { id: player.id } },
-      offers: {
-        create: [
-          {
-            status: Constants.TransferStatus.PLAYER_PENDING,
-            wages: player.wages ?? 0,
-            cost: 0,
-            contractYears: null,
-            contractMonths,
-            expiresAt,
-            offerType: 'ACADEMY_PROMOTION_USER',
-            academyPromotionPlayerId: incumbent?.id ?? player.academyPromotionPlayerId,
-          },
-        ],
-      },
-    },
-    include: Eagers.transfer.include,
-  });
-  const managementBoard = await prisma.persona.upsert({
-    where: { name: `${parent.name} Management Board` },
-    update: { role: 'Management Board', teamId: parent.id },
-    create: {
-      name: `${parent.name} Management Board`,
-      role: 'Management Board',
-      teamId: parent.id,
-    },
-  });
   const reason = priorityClause
     ? 'A matching place has opened in our senior lineup, activating your promotion-priority clause.'
     : `You completed your academy target with ${normalizeRole(player.role) === 'IGL' ? `${Math.round(performance.winRate * 100)}% wins` : `a ${performance.rating.toFixed(2)} rating`}, activating your promotion guarantee.`;
-  await sendEmail(
-    `${parent.name} senior-team promotion offer`,
-    `Hello, **${player.name}**.\n\n${reason}\n\nWe are offering you a ${contractMonths}-month permanent contract with **${parent.name}**.\n\n<button className="contract-information-button" data-contract-information="true" data-transfer-id="${transfer.id}" data-team-id="${parent.id}" data-team-name="${parent.name}" data-team-blazon="${parent.blazon ?? ''}" data-coach-name="Management Board" data-contract-months="${contractMonths}" data-player-role="${player.role ?? 'RIFLER'}" data-trial-response-tier="3" data-offer-source="LEAGUE" data-academy-promotion-clause="ACTIVATED" data-academy-parent-name="${parent.name}" data-expires-at="${expiresAt.toISOString()}">Review Senior Contract</button>`,
-    managementBoard,
+  await sendUserAcademyPromotionOffer({
+    player,
+    academyId: academy.id,
+    parent,
+    contractMonths,
+    reason,
+    clauseActivated: true,
     now,
-    true,
-  );
-  await scheduleOfferPauseAndExpiry(transfer.id, expiresAt);
-  WindowManager.sendAll(Constants.IPCRoute.TRANSFER_UPDATE);
+  });
 }
 
 export async function sendNPCTransferOffer(

@@ -15,6 +15,15 @@ export const ACADEMY_PROMOTION_MAX_PER_YEAR = 2;
 export const ACADEMY_VACANCY_MIN_RATING = 1.18;
 export const ACADEMY_VACANCY_PATHWAY_BONUS = 8;
 
+/** The user's clause-free route: earned purely by recent academy performances. */
+export const ACADEMY_MERIT_MIN_RATING = 1.25;
+export const ACADEMY_MERIT_MIN_STINT_DAYS = 45;
+export const ACADEMY_MERIT_COOLDOWN_DAYS = 60;
+/** Used when a senior starter has too few official maps to be judged. */
+export const ACADEMY_MERIT_DEFAULT_INCUMBENT_RATING = 1;
+/** A senior star never raises the bar beyond this, so promotion stays reachable. */
+export const ACADEMY_MERIT_MAX_INCUMBENT_RATING = 1.15;
+
 export type AcademyPlayerSnapshot = {
   id: number;
   age?: number | null;
@@ -107,6 +116,84 @@ export function shouldPromoteAcademyPlayer(params: {
   // academy season can displace a merely solid 1.06 incumbent.
   const requiredGain = incumbentRating < 0.9 ? 0.02 : incumbentRating < 0.98 ? 0.07 : 0.12;
   return academyRating >= 1.18 && score >= requiredGain;
+}
+
+/**
+ * IGLs are judged on results as well as frags, so winning more than half of
+ * their matches lifts the rating used for a merit promotion.
+ */
+export function getAcademyMeritRating(params: {
+  role?: string | null;
+  rating: number;
+  winRate?: number | null;
+}) {
+  if (normalizeAcademyRole(params.role) !== 'IGL') return params.rating;
+  return params.rating + Math.max(0, Number(params.winRate ?? 0.5) - 0.5) * 0.6;
+}
+
+/**
+ * Decides whether the user has earned a senior contract without any clause.
+ * Returns the senior starter they would replace, or null when not earned. The
+ * incumbent id is null when the senior lineup has nobody in a matching role.
+ */
+export function getAcademyMeritPromotion(params: {
+  academy: AcademyPlayerSnapshot & { winRate?: number | null };
+  incumbents: AcademyPlayerSnapshot[];
+  academyTier?: number | null;
+  parentTier?: number | null;
+}): { incumbentId: number | null; score: number } | null {
+  const { academy, academyTier, parentTier } = params;
+  if (academy.rating == null || (academy.maps ?? 0) < ACADEMY_PROMOTION_MIN_MAPS) return null;
+
+  const rating = getAcademyMeritRating({
+    role: academy.role,
+    rating: academy.rating,
+    winRate: academy.winRate,
+  });
+  if (rating < ACADEMY_MERIT_MIN_RATING) return null;
+
+  const matching = params.incumbents.filter((item) => academyRolesMatch(academy.role, item.role));
+  const candidates: Array<AcademyPlayerSnapshot | null> = matching.length ? matching : [null];
+  const comparisons = candidates.map((item) => {
+    const hasEvidence = item?.rating != null && (item.maps ?? 0) >= ACADEMY_PROMOTION_MIN_MAPS;
+    const incumbent = {
+      id: item?.id ?? 0,
+      age: item?.age,
+      role: item?.role ?? academy.role,
+      rating: hasEvidence
+        ? Math.min(ACADEMY_MERIT_MAX_INCUMBENT_RATING, Number(item.rating))
+        : ACADEMY_MERIT_DEFAULT_INCUMBENT_RATING,
+      maps: ACADEMY_PROMOTION_MIN_MAPS,
+    };
+    const comparison = { academy: { ...academy, rating }, incumbent, academyTier, parentTier };
+    return {
+      incumbentId: item?.id ?? null,
+      score: getAcademyPromotionScore(comparison),
+      earned: shouldPromoteAcademyPlayer(comparison),
+    };
+  });
+  const best = comparisons.filter((item) => item.earned).sort((a, b) => b.score - a.score)[0];
+  return best ? { incumbentId: best.incumbentId, score: best.score } : null;
+}
+
+/** The academy coach's heads-up, sent one day before the senior contract. */
+export function getAcademyMeritCoachMessage(params: {
+  playerName: string;
+  parentName: string;
+  hasGuarantee: boolean;
+}) {
+  const player = `**${params.playerName}**`;
+  const parent = `**${params.parentName}**`;
+  return params.hasGuarantee
+    ? `Hey ${player},\n\nI've got some big news. I know we agreed on a promotion target when you signed, but the main team doesn't want to wait for it any longer. The ${parent} coach has been so impressed with your recent performances that they want to offer you a contract right now.\n\nYou'll receive the contract tomorrow. You've earned this, so take your time and read it through properly. I'm really proud of you!`
+    : `Hey ${player},\n\nI've got some great news for you. The ${parent} coach has been keeping an eye on your matches, and he's been really impressed with how you've been playing. We've been in talks about getting you promoted to the main team, and today we got it done.\n\nYou'll receive a contract from them tomorrow. Nobody handed you this, you earned it with your performances. Great work!`;
+}
+
+/** The senior club's explanation inside a merit contract offer. */
+export function getAcademyMeritOfferReason(hasGuarantee: boolean) {
+  return hasGuarantee
+    ? "Your recent academy performances have impressed us so much that we don't want to wait for your promotion guarantee. We want you in our senior lineup now."
+    : 'Our coaching staff has followed your academy performances closely, and we believe you have earned a place in our senior lineup.';
 }
 
 export function getAcademyVacancyDecisionScore(params: {

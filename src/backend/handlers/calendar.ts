@@ -720,6 +720,10 @@ export default function () {
     Worldgen.onTransferOfferExpiryCheck,
   );
   registerEvent(Constants.CalendarEntry.TRIAL_CONTRACT_OFFER, Worldgen.onTrialContractOffer);
+  registerEvent(
+    Constants.CalendarEntry.ACADEMY_PROMOTION_CONTRACT,
+    Worldgen.onAcademyPromotionContract,
+  );
   registerEvent(Constants.CalendarEntry.TRANSFER_PARSE, Worldgen.onTransferParse);
 
   // IPC: create calendar entry.

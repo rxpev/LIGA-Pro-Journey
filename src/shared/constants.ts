@@ -169,6 +169,7 @@ export enum CalendarEntry {
   NPC_REGEN_INTAKE = '/npc/regen-intake',
   TRANSFER_OFFER_EXPIRY_CHECK = '/transfer/offer-expiry-check',
   TRIAL_CONTRACT_OFFER = '/trial/contract-offer',
+  ACADEMY_PROMOTION_CONTRACT = '/academy/promotion-contract',
 }
 
 /**
